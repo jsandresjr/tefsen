@@ -11,8 +11,9 @@ import { validateSuccessStoryDraft } from './success-story-service.js';
 import { validateJourneyStoryDraft } from './journey-story-service.js';
 import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js';
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
+import { watchFollowingPosts } from './following-feed.mjs';
 import {
-  collection, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, writeBatch,
+  collection, doc, setDoc, getDoc, getDocFromServer, getDocs, deleteDoc, updateDoc, writeBatch,
   onSnapshot, query, where, limit, serverTimestamp, documentId
 } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js';
@@ -534,7 +535,7 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
   }, errorCallback);
 }
 
-export function subscribeFollowedAuthors(mode, userId, onChange, onError) {
+function subscribeFollowedAuthors(mode, userId, onChange, onError) {
   if (mode === 'demo') {
     onChange(new Set(['demo-kasuni', 'demo-amaya']));
     return () => {};
@@ -546,6 +547,30 @@ export function subscribeFollowedAuthors(mode, userId, onChange, onError) {
       onChange(new Set(snapshot.docs.map(row => row.id)));
     }
   }, onError);
+}
+
+function subscribeFollowerOnlyPosts(mode, authorId, onChange, onError) {
+  if (mode === 'demo') {
+    onChange([]);
+    return () => {};
+  }
+
+  const posts = query(collection(db, C.posts), where('firebaseUid', '==', authorId),
+    where('status', '==', 'published'), where('visibility', '==', 'followers'));
+  return onSnapshot(posts, { includeMetadataChanges: true }, snapshot => {
+    if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+      onChange(snapshot.docs.map(row => normalizePost(row.data(), row.id))
+        .filter(post => !post.hidden && (!post.visibilityStatus || post.visibilityStatus === 'VISIBLE')));
+    }
+  }, onError);
+}
+
+export function subscribeFollowingFeed(mode, userId, onChange, onError) {
+  return watchFollowingPosts(
+    (next, fail) => subscribeFollowedAuthors(mode, userId, next, fail),
+    (author, next, fail) => subscribeFollowerOnlyPosts(mode, author, next, fail),
+    onChange, onError
+  );
 }
 
 export async function getDailyPostUsage(mode, userId) {
@@ -741,13 +766,24 @@ export async function createPost(mode, user, profile, payload, { admin = false }
   return normalizePost(base, postRef.id);
 }
 
-export async function getPost(mode, postId) {
+export async function getPost(mode, postId, { requireServer = false } = {}) {
   if (mode === 'demo') {
     const post = demoPosts.find(row => String(row.id) === String(postId));
     return post ? enrichPostAuthor(mode, normalizePost(post, postId)) : null;
   }
-  const snap = await getDoc(doc(db, C.posts, postId));
+  const reference = doc(db, C.posts, postId);
+  const snap = await (requireServer ? getDocFromServer(reference) : getDoc(reference));
   return snap.exists() ? enrichPostAuthor(mode, normalizePost(snap.data(), snap.id)) : null;
+}
+
+export function watchPostAvailability(postId, onUnavailable) {
+  return onSnapshot(doc(db, C.posts, postId), { includeMetadataChanges: true }, snapshot => {
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    const post = snapshot.data();
+    if (post?.status !== 'published' || post.hidden || !['public', 'followers'].includes(post.visibility)) {
+      onUnavailable();
+    }
+  }, onUnavailable);
 }
 
 async function getPublicPostById(mode, postId) {
@@ -923,7 +959,7 @@ export async function toggleSave(mode, userId, postId) {
   return true;
 }
 
-export function subscribeComments(mode, postId, callback, errorCallback = console.error) {
+export function subscribeComments(mode, postId, callback, errorCallback = console.error, { confirmedOnly = false } = {}) {
   if (mode === 'demo') {
     callback((demoComments[postId] || []).map(item => ({ ...item })));
     return () => {};
@@ -937,7 +973,8 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
     limit(100)
   );
 
-  return onSnapshot(q, snap => {
+  return onSnapshot(q, { includeMetadataChanges: confirmedOnly }, snap => {
+    if (confirmedOnly && (snap.metadata.fromCache || snap.metadata.hasPendingWrites)) return;
     const rows = snap.docs
       .map(row => {
         const data = row.data();

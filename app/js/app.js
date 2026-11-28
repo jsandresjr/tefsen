@@ -6,13 +6,13 @@ import { publishCommunityPost } from './services/community-write-service.js';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus } from './services/auth-service.js';
 import {
-  getProfile, subscribePosts, subscribeFollowedAuthors, createPost, deletePost, getPost, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
+  getProfile, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
   subscribeComments, addComment, getNotifications, getNotificationReadIds, getSyncedNotificationReadIds, markNotificationRead, markNotificationsRead,
   getUserSettings, saveUserSettings,
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=78';
+} from './services/data-service.js?v=79';
 import { getOpportunities, getOpportunityById, getOpportunitySearchCorpus } from './services/opportunity-service.js';
 import { getStudentPassport, saveStudentPassport, studentPassportCompleteness, studentPassportCompletionDetails, validateStudentPassportInput, studentPassportOnboardingProgress, shouldShowPassportOnboarding, emptyStudentPassport } from './services/student-passport-service.js';
 import { evaluateEligibility, scoreOpportunityMatch } from './services/eligibility-engine.js';
@@ -200,9 +200,12 @@ modalAccessibilityObserver.observe(modalRoot,{ childList:true });
 let stopAuth = null;
 let stopPosts = null;
 let stopFollowing = null;
-let followedAuthors = null;
+let followingFeed = null;
 let followingFailed = false;
 let stopComments = null;
+let stopPostAvailability = null;
+let followerThread = null;
+let postDetailVersion = 0;
 let reactionState = { saved: new Set(), liked: new Set() };
 let currentComments = [];
 let currentSearch = { users: [], posts: [] };
@@ -330,9 +333,9 @@ async function handleAuthChange(user) {
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
   stopFollowing?.();stopFollowing=null;
-  followedAuthors=null;
+  followingFeed=null;
   followingFailed=false;
-  stopComments?.();stopComments=null;
+  leavePostDetail();
   reactionState={saved:new Set(),liked:new Set()};
   feedHasLoaded=false;
   unreadAlertsOnly = false;
@@ -404,15 +407,17 @@ async function handleAuthChange(user) {
       toast('Could not load posts. Check Firestore rules and collection mapping.', 'error');
       renderRoute();
     });
-    stopFollowing = subscribeFollowedAuthors(state.mode, userId, authors => {
+    stopFollowing = subscribeFollowingFeed(state.mode, userId, feed => {
       if (state.user?.uid !== userId) return;
-      followedAuthors = authors;
+      followingFeed = feed;
       followingFailed = false;
+      if (followerThread && !feed.authors.has(followerThread.author)) followerThread.revoke();
       if (currentRoute() === 'home' && state.activeFeedTab === 'following') renderHome();
     }, () => {
       if (state.user?.uid !== userId) return;
-      followedAuthors = null;
+      followingFeed = null;
       followingFailed = true;
+      followerThread?.revoke();
       if (currentRoute() === 'home' && state.activeFeedTab === 'following') renderHome();
     });
 
@@ -671,13 +676,14 @@ function postCard(post) {
   const body = String(post.content || '').trim();
   const heading = body ? communityPostTitle(title, body) : '';
   const published = timestampToDate(post.createdAt);
+  const followersOnly = post.visibility === 'followers';
   const handle = String(post.authorUsername || '').replace(/^@/, '');
   return `<article class="panel post-card social-post-card" data-post-id="${escapeHTML(post.id)}">
     <header class="post-head">
       <button class="social-avatar-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
       <div class="post-head-main">
         <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}</b></button>
-        <small>${post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${escapeHTML(published?.toLocaleDateString(undefined, { dateStyle: 'medium' }) || 'Date unavailable')}</small>
+        <small>${followersOnly ? `${icon('lock', 13)} Followers only · ` : post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${escapeHTML(published?.toLocaleDateString(undefined, { dateStyle: 'medium' }) || 'Date unavailable')}</small>
       </div>
       <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="Post options">${icon('more',20)}</button>
     </header>
@@ -689,24 +695,30 @@ function postCard(post) {
     <footer class="post-actions">
       <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-pressed="${liked}" aria-label="Like post">${icon('heart',21)}<span class="action-count">${formatCount(post.likeCount)}</span></button>
       <button class="action-btn" data-route="post/${encodeURIComponent(post.id)}" aria-label="Read replies">${icon('comment',20)}<span class="action-count">${formatCount(post.commentCount)}</span></button>
-      <button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${saved ? 'Remove saved post' : 'Save post'}">${icon('bookmark',21)}</button>
-      <button class="action-btn" data-share="${escapeHTML(post.id)}" aria-label="Share post">${icon('share',21)}</button>
+      ${followersOnly ? '' : `<button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${saved ? 'Remove saved post' : 'Save post'}">${icon('bookmark',21)}</button>
+      <button class="action-btn" data-share="${escapeHTML(post.id)}" aria-label="Share post">${icon('share',21)}</button>`}
     </footer>
   </article>`;
 }
 async function renderHome() {
   const following = state.activeFeedTab === 'following';
   const publicPosts = getFilteredPosts(state.activeFeedTab === 'trending' ? 'trending' : 'recent');
-  const posts = following ? publicPosts.filter(post => followedAuthors?.has(post.firebaseUid || post.authorId)) : publicPosts;
+  const posts = following ? [
+    ...new Map([
+      ...publicPosts.filter(post => followingFeed?.authors.has(post.firebaseUid || post.authorId)),
+      ...(followingFeed?.posts || [])
+    ].map(post => [post.id, post])).values()
+  ].sort((a, b) => (timestampToDate(b.createdAt)?.getTime() || b.createdAtMillis || 0) -
+    (timestampToDate(a.createdAt)?.getTime() || a.createdAtMillis || 0)) : publicPosts;
   let cards;
   if (following && followingFailed) {
     cards = '<section class="social-empty" role="status"><h2>Couldn’t load your Following feed</h2><p>Check your connection and reload the page.</p></section>';
-  } else if (!feedHasLoaded || (following && !followedAuthors)) {
-    cards = '<section class="social-empty" role="status"><h2>Loading posts…</h2></section>';
   } else if (posts.length) {
     cards = posts.map(postCard).join('');
+  } else if (!feedHasLoaded || (following && (!followingFeed || followingFeed.loading))) {
+    cards = '<section class="social-empty" role="status"><h2>Loading posts…</h2></section>';
   } else if (following) {
-    cards = `<section class="social-empty"><div>${icon('user',28)}</div><h2>Find your people</h2><p>Follow students to see their public posts here.</p><button class="social-secondary" type="button" data-feed-tab="recent">Explore everyone</button></section>`;
+    cards = `<section class="social-empty"><div>${icon('user',28)}</div><h2>${followingFeed.authors.size ? 'No posts yet' : 'Find your people'}</h2><p>Posts from people you follow appear here.</p><button class="social-secondary" type="button" data-feed-tab="recent">Explore everyone</button></section>`;
   } else {
     cards = `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">Write a post</button></section>`;
   }
@@ -716,6 +728,7 @@ async function renderHome() {
       <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">Following</button>
     </div>
     ${following ? '' : feedIntroMarkup(true)}
+    ${following && followingFeed?.partial ? '<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>' : ''}
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
 }
@@ -3325,19 +3338,43 @@ function journey19DetailMarkup(post,model,comments) {
   </div>`;
 }
 
-async function renderPostDetail(postId) {
+function leavePostDetail() {
+  postDetailVersion++;
+  followerThread = null;
+  stopPostAvailability?.(); stopPostAvailability = null;
   stopComments?.(); stopComments = null;
+}
+
+async function renderPostDetail(postId) {
+  leavePostDetail();
+  const version = postDetailVersion;
+  const userId = state.user?.uid;
+  const isCurrent = () => postDetailVersion === version && state.user?.uid === userId &&
+    currentRoute() === 'post' && routeParts()[1] === postId;
   let post = state.posts.find(p => p.id === postId);
   if (!post) {
     renderShell(`<div class="loading-card"></div>`);
-    post = await getPost(state.mode, postId).catch(() => null);
+    post = await getPost(state.mode, postId, { requireServer: true }).catch(() => null);
   }
-  if (!post) {
-    renderShell(emptyState('info','Post not found','It may have been removed or you may not have permission to view it.'));
-    return;
+  if (!isCurrent()) return;
+  const unavailable = () => {
+    if (!isCurrent()) return;
+    leavePostDetail();
+    currentComments = [];
+    renderShell(emptyState('info','Post unavailable','It may have been removed or you may not have permission to view it.'));
+  };
+  if (!post) return unavailable();
+
+  const followersOnly = post.visibility === 'followers';
+  if (followersOnly) {
+    const author = post.firebaseUid || post.authorId;
+    if (post.status !== 'published' || post.hidden || (author !== userId &&
+      (followingFailed || (followingFeed && !followingFeed.authors.has(author))))) return unavailable();
+    if (author !== userId) followerThread = { author, revoke: unavailable };
+    stopPostAvailability = watchPostAvailability(postId, unavailable);
   }
 
-  if (post.postType === 'success_story') {
+  if (!followersOnly && post.postType === 'success_story') {
     const model=buildSuccessStoryModel(post);
     const own=String(post.authorId || '')===String(state.user?.uid || '');
     const admin=adminCapability === true;
@@ -3352,13 +3389,14 @@ async function renderPostDetail(postId) {
     };
     drawSuccess();
     stopComments=subscribeComments(state.mode,postId,comments=>{
+      if (!isCurrent()) return;
       currentComments=comments;
       drawSuccess();
     },e=>toast(humanError(e),'error'));
     return;
   }
 
-  if (post.postType === 'journey_story') {
+  if (!followersOnly && post.postType === 'journey_story') {
     const model=buildJourneyStoryModel(post);
     const own=String(post.authorId || '')===String(state.user?.uid || '');
     const admin=adminCapability === true;
@@ -3373,6 +3411,7 @@ async function renderPostDetail(postId) {
     };
     drawJourney();
     stopComments=subscribeComments(state.mode,postId,comments=>{
+      if (!isCurrent()) return;
       currentComments=comments;
       drawJourney();
     },e=>toast(humanError(e),'error'));
@@ -3382,14 +3421,14 @@ async function renderPostDetail(postId) {
   currentComments = [];
   const draw = () => {
     const liked = reactionState.liked.has(post.id), saved = reactionState.saved.has(post.id);
-    const guestVisible = post.guestPublic === true;
+    const guestVisible = !followersOnly && post.guestPublic === true;
     const content = `<div class="social-conversation-header"><button type="button" class="public-icon" data-back aria-label="Back">${icon('arrow-left',22)}</button><h1>Conversation</h1><button type="button" class="public-icon" data-jump-replies aria-label="Jump to replies">${icon('comment',21)}</button></div>
       <div class="signal-panel public-conversation">
-      <div class="public-conversation-label">${signalArtwork()}${icon(guestVisible ? 'globe' : 'message', 15)} ${guestVisible ? 'Public post' : 'Original post'}</div>
+      <div class="public-conversation-label">${signalArtwork()}${icon(followersOnly ? 'lock' : guestVisible ? 'globe' : 'message', 15)} ${followersOnly ? 'Followers only' : guestVisible ? 'Public post' : 'Original post'}</div>
       <article class="panel detail-card">
         <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)} &nbsp; ${relativeTime(post.createdAt)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
         <div class="post-body">${structuredPostMarkup(post)}<span class="post-subject">${escapeHTML(post.subject || 'General')}</span>${post.title && !(post.content || '').startsWith(post.title) ? `<h2>${escapeHTML(post.title)}</h2>` : ''}<p>${nl2br(post.content || '')}</p>${post.imageUrls?.length ? `<div class="post-image-grid ${post.imageUrls.length > 1 ? 'two' : 'one'}">${post.imageUrls.slice(0,2).map((url,i)=>`<img class="post-image" src="${safeUrl(url)}" alt="Post image ${i+1}">`).join('')}</div>` : (post.imageUrl ? `<img class="post-image" src="${safeUrl(post.imageUrl)}" alt="Post image">` : '')}${post.tags?.length ? `<div class="tag-row">${post.tags.map(t=>`<span class="tag">#${escapeHTML(t)}</span>`).join('')}</div>`:''}</div>
-        <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="Like post" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="Comments"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(currentComments.length || post.commentCount)}</span></button><button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?'Saved':'Save'}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>Share</button></footer>
+        <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="Like post" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="Comments"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(currentComments.length || post.commentCount)}</span></button>${followersOnly ? '' : `<button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?'Saved':'Save'}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>Share</button>`}</footer>
       </article></div>
       <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? 'Public replies' : 'Replies'}</h2><span class="social-reply-count" aria-label="${currentComments.length} replies">${currentComments.length}</span></div>
       <div class="social-reply-list">${currentComments.length ? currentComments.map(answerCard).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
@@ -3400,7 +3439,15 @@ async function renderPostDetail(postId) {
     renderShell(content);
   };
   draw();
-  stopComments = subscribeComments(state.mode, postId, comments => { currentComments = comments; draw(); }, e => toast(humanError(e),'error'));
+  stopComments = subscribeComments(state.mode, postId, comments => {
+    if (!isCurrent()) return;
+    currentComments = comments;
+    draw();
+  }, error => {
+    if (!isCurrent()) return;
+    if (followersOnly && error.code === 'permission-denied') unavailable();
+    else toast(humanError(error), 'error');
+  }, { confirmedOnly: followersOnly });
 }
 
 function answerCard(answer) {
@@ -4046,7 +4093,7 @@ function renderRoute() {
   state.ui.profileMenu = false;
   document.documentElement.classList.remove('profile-menu-open');
   document.querySelectorAll('.profile-menu-backdrop, .profile-dropdown').forEach(el => el.remove());
-  if (stopComments && route !== 'post') { stopComments(); stopComments = null; }
+  if (route !== 'post') leavePostDetail();
   switch (route || 'home') {
     case 'home': renderHome(); break;
     // Legacy education-dashboard routes are kept only as safe redirects;
@@ -4183,10 +4230,13 @@ function canDeletePost(post) {
 }
 
 async function openPostMenu(postId) {
-  let post = state.posts.find(item => item.id === postId) || null;
-  if (!post) post = await getPost(state.mode, postId).catch(() => null);
+  const userId = state.user?.uid;
+  let post = state.posts.find(item => item.id === postId);
+  if (!post) post = await getPost(state.mode, postId, { requireServer: true }).catch(() => null);
+  if (!post || state.user?.uid !== userId) return;
   const ownPost = canDeletePost(post);
-  modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" style="max-width:420px"><header class="modal-head"><h2>Post options</h2><button class="close-btn" data-close-modal>${icon('close',19)}</button></header><div class="modal-body" style="display:grid;gap:10px"><button class="btn btn-secondary" data-share="${escapeHTML(postId)}">${icon('share',17)} Copy share link</button>${ownPost ? `<button class="btn btn-danger" data-delete-post="${escapeHTML(postId)}">Delete post</button>` : `<button class="btn btn-danger" data-report="${escapeHTML(postId)}">Report content</button>`}</div></section></div>`;
+  const share = post.visibility === 'followers' ? '' : `<button class="btn btn-secondary" data-share="${escapeHTML(postId)}">${icon('share',17)} Copy share link</button>`;
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" style="max-width:420px"><header class="modal-head"><h2>Post options</h2><button class="close-btn" data-close-modal>${icon('close',19)}</button></header><div class="modal-body" style="display:grid;gap:10px">${share}${ownPost ? `<button class="btn btn-danger" data-delete-post="${escapeHTML(postId)}">Delete post</button>` : `<button class="btn btn-danger" data-report="${escapeHTML(postId)}">Report content</button>`}</div></section></div>`;
 }
 
 function openDeletePostModal(postId) {
@@ -4691,7 +4741,7 @@ function syncLikeButtons(postId, active, count, pending = false) {
 async function handleLike(postId) {
   if (!postId || likeRequests.has(postId)) return;
 
-  const post = state.posts.find(item => item.id === postId);
+  const post = state.posts.find(item => item.id === postId) || followingFeed?.posts.find(item => item.id === postId);
   const wasLiked = reactionState.liked.has(postId);
   const optimisticLiked = !wasLiked;
   const previousCount = Math.max(0, Number(post?.likeCount || 0));
