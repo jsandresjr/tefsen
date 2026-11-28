@@ -1,18 +1,18 @@
 import { initFirebase, appCheck, auth } from './firebase-client.js';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, normalizeSearch} from './services/text-first-workflow.mjs';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, normalizeSearch, communityPostTitle} from './services/text-first-workflow.mjs?v=78';
 import { publishCommunityPost } from './services/community-write-service.js';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus } from './services/auth-service.js';
 import {
-  getProfile, subscribePosts, createPost, deletePost, getPost, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
+  getProfile, subscribePosts, subscribeFollowedAuthors, createPost, deletePost, getPost, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
   subscribeComments, addComment, getNotifications, getNotificationReadIds, getSyncedNotificationReadIds, markNotificationRead, markNotificationsRead,
   getUserSettings, saveUserSettings,
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=77';
+} from './services/data-service.js?v=78';
 import { getOpportunities, getOpportunityById, getOpportunitySearchCorpus } from './services/opportunity-service.js';
 import { getStudentPassport, saveStudentPassport, studentPassportCompleteness, studentPassportCompletionDetails, validateStudentPassportInput, studentPassportOnboardingProgress, shouldShowPassportOnboarding, emptyStudentPassport } from './services/student-passport-service.js';
 import { evaluateEligibility, scoreOpportunityMatch } from './services/eligibility-engine.js';
@@ -42,7 +42,7 @@ import {
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js';
-import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js';
+import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=78';
 import { brandMark, signalArtwork } from './signal-design.js';
 import { validPublicEntryId } from './services/public-feed-model.mjs';
 import { postAcceptancePanelMarkup } from './post-acceptance-view.js';
@@ -199,6 +199,9 @@ const modalAccessibilityObserver = new MutationObserver(() => {
 modalAccessibilityObserver.observe(modalRoot,{ childList:true });
 let stopAuth = null;
 let stopPosts = null;
+let stopFollowing = null;
+let followedAuthors = null;
+let followingFailed = false;
 let stopComments = null;
 let reactionState = { saved: new Set(), liked: new Set() };
 let currentComments = [];
@@ -326,6 +329,9 @@ async function handleAuthChange(user) {
   if (previousUser && previousUser.uid !== user?.uid) modalRoot.innerHTML = '';
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
+  stopFollowing?.();stopFollowing=null;
+  followedAuthors=null;
+  followingFailed=false;
   stopComments?.();stopComments=null;
   reactionState={saved:new Set(),liked:new Set()};
   feedHasLoaded=false;
@@ -334,7 +340,7 @@ async function handleAuthChange(user) {
   adminCapability=false;
   currentUserSettings=readSettingsCache(user?.uid || 'guest');
   applyRuntimeSettings(currentUserSettings);
-  setState({user,profile:null,posts:[],notifications:[],unreadCount:0});
+  setState({user,profile:null,posts:[],notifications:[],unreadCount:0,activeFeedTab:'recent'});
   if (!user) {
     if (previousUser) {
       history.replaceState(null, '', '#/home');
@@ -397,6 +403,17 @@ async function handleAuthChange(user) {
       console.error(error);
       toast('Could not load posts. Check Firestore rules and collection mapping.', 'error');
       renderRoute();
+    });
+    stopFollowing = subscribeFollowedAuthors(state.mode, userId, authors => {
+      if (state.user?.uid !== userId) return;
+      followedAuthors = authors;
+      followingFailed = false;
+      if (currentRoute() === 'home' && state.activeFeedTab === 'following') renderHome();
+    }, () => {
+      if (state.user?.uid !== userId) return;
+      followedAuthors = null;
+      followingFailed = true;
+      if (currentRoute() === 'home' && state.activeFeedTab === 'following') renderHome();
     });
 
     void Promise.all([
@@ -522,44 +539,22 @@ function renderShell(content, options = {}) {
   const targetScroll=lastRenderedRoute===route?window.scrollY:(scrollByRoute.get(route)||0);
   if(lastRenderedRoute && lastRenderedRoute!==route)scrollByRoute.set(lastRenderedRoute,window.scrollY);
   lastRenderedRoute=route;
-  const p = state.profile || {};
   root.innerHTML = `
     <div class="app-shell tefsen-text-social">
       <header class="topbar social-topbar">
         <button class="topbar-brand social-brand" type="button" data-route="home" aria-label="Tefsen home">
           ${brandMark()}<span>Tefsen</span>
         </button>
-        <div class="topbar-center">
-          <form class="global-search" data-global-search-form role="search">
-            <span class="search-icon">${icon('search',18)}</span>
-            <input name="q" value="${escapeHTML(state.searchQuery || '')}" placeholder="Search posts and people…" aria-label="Search Tefsen" autocomplete="off">
-          </form>
-        </div>
         <div class="topbar-actions">
-          <button class="icon-button social-search-trigger" type="button" data-route="search" aria-label="Search">${icon('search',22)}</button>
+          <button class="icon-button" type="button" data-route="search" aria-label="Search people and posts">${icon('search',22)}</button>
           ${quickThemeButtonMarkup()}
-          <button class="icon-button" type="button" data-route="subscription" aria-label="Tefsen Verification">${icon('check',20)}</button>
-          <button class="top-avatar" type="button" data-profile-menu aria-label="Account menu" aria-haspopup="menu" aria-expanded="${state.ui.profileMenu ? 'true' : 'false'}">${avatar(p,'sm')}</button>
+          <button class="icon-button" type="button" data-profile-menu aria-label="More options" aria-haspopup="menu" aria-expanded="${state.ui.profileMenu ? 'true' : 'false'}">${icon('more',22)}</button>
         </div>
       </header>
-      <aside class="sidebar social-sidebar">
-        <nav class="nav-list" aria-label="Main navigation">
-          ${navButton('home','Home','home',route)}
-          ${navButton('notifications','Alerts','bell',route)}
-          ${navButton('profile','Profile','user',route)}
-        </nav>
-        <button class="social-sidebar-compose" type="button" data-action="compose">${icon('plus',18)} Create post</button>
-        <div class="social-sidebar-footer">
-          <button type="button" data-route="saved">${icon('bookmark',16)} Saved posts</button>
-          <button type="button" data-route="settings">${icon('settings',16)} Settings</button>
-          ${adminCapability ? '<button type="button" data-route="admin">Moderation</button>' : ''}
-          <a href="../privacy-policy/">Privacy</a><a href="../child-safety/">Safety</a>
-        </div>
-      </aside>
       <main id="app-main" class="main-area social-main" tabindex="-1">
         <div class="content-wrap ${options.wide ? 'wide' : ''}">${content}</div>
       </main>
-      <nav class="mobile-bottom social-mobile-nav" aria-label="Mobile navigation">
+      <nav class="mobile-bottom social-mobile-nav" aria-label="Main navigation">
         <div class="social-dock">
           <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="Home" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>Home</span></button>
           <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="Alerts" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>Alerts</span>${state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : ''}</button>
@@ -572,11 +567,6 @@ function renderShell(content, options = {}) {
   normalizeRenderedAccessibility(root);
   requestAnimationFrame(()=>{if(currentRoute()===route)window.scrollTo(0,targetScroll);});
 }
-function navButton(id, label, ic, route) {
-  const active = id === route || (id === 'saved' && state.activeFeedTab === 'saved' && route === 'home');
-  return `<button class="nav-item ${active ? 'active' : ''}" type="button" data-route="${id}"${active ? ' aria-current="page"' : ''}><span class="nav-icon">${icon(ic,20)}</span><span>${escapeHTML(label)}</span>${id === 'notifications' && state.unreadCount ? `<span class="badge-dot" style="position:static;margin-left:auto;border:0">${Math.min(99,state.unreadCount)}</span>` : ''}</button>`;
-}
-
 function mobileNavButton(id, ic, route, label) {
   const active = route === id;
   return `<button class="${active ? 'active' : ''}" type="button" data-route="${id}" aria-label="${label}"${active ? ' aria-current="page"' : ''}>${icon(ic,21)}</button>`;
@@ -679,19 +669,20 @@ function postCard(post) {
   const saved = reactionState.saved.has(post.id);
   const title = String(post.title || '').trim();
   const body = String(post.content || '').trim();
-  const showTitle = Boolean(title && (body !== title && !body.startsWith(title)));
+  const heading = body ? communityPostTitle(title, body) : '';
+  const published = timestampToDate(post.createdAt);
   const handle = String(post.authorUsername || '').replace(/^@/, '');
   return `<article class="panel post-card social-post-card" data-post-id="${escapeHTML(post.id)}">
     <header class="post-head">
       <button class="social-avatar-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
       <div class="post-head-main">
         <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}</b></button>
-        <small>${post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${relativeTime(post.createdAt)}</small>
+        <small>${post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${escapeHTML(published?.toLocaleDateString(undefined, { dateStyle: 'medium' }) || 'Date unavailable')}</small>
       </div>
       <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="Post options">${icon('more',20)}</button>
     </header>
     <div class="post-body" data-route="post/${encodeURIComponent(post.id)}" role="link" tabindex="0" aria-label="Read post">
-      ${showTitle ? `<h3>${escapeHTML(title)}</h3>` : ''}
+      ${heading ? `<h3>${escapeHTML(heading)}</h3>` : ''}
       <p>${nl2br((body || title).slice(0,620))}${(body || title).length > 620 ? '…' : ''}</p>
       ${(body || title).length > 620 ? '<span class="social-read-more">Read more</span>' : ''}
     </div>
@@ -705,13 +696,20 @@ function postCard(post) {
 }
 async function renderHome() {
   const following = state.activeFeedTab === 'following';
-  const cards = following
-    ? `<section class="social-empty"><div>${icon('users',28)}</div><h2>Following feed on Android</h2><p>Open Tefsen on Android to see posts from people you follow.</p><button class="social-secondary" type="button" data-feed-tab="recent">Public feed</button></section>`
-    : !feedHasLoaded
-      ? `<section class="social-empty" role="status"><h2>Loading public posts…</h2></section>`
-      : state.posts.length
-      ? getFilteredPosts(state.activeFeedTab === 'trending' ? 'trending' : 'recent').map(postCard).join('')
-      : `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">Write a post</button></section>`;
+  const publicPosts = getFilteredPosts(state.activeFeedTab === 'trending' ? 'trending' : 'recent');
+  const posts = following ? publicPosts.filter(post => followedAuthors?.has(post.firebaseUid || post.authorId)) : publicPosts;
+  let cards;
+  if (following && followingFailed) {
+    cards = '<section class="social-empty" role="status"><h2>Couldn’t load your Following feed</h2><p>Check your connection and reload the page.</p></section>';
+  } else if (!feedHasLoaded || (following && !followedAuthors)) {
+    cards = '<section class="social-empty" role="status"><h2>Loading posts…</h2></section>';
+  } else if (posts.length) {
+    cards = posts.map(postCard).join('');
+  } else if (following) {
+    cards = `<section class="social-empty"><div>${icon('user',28)}</div><h2>Find your people</h2><p>Follow students to see their public posts here.</p><button class="social-secondary" type="button" data-feed-tab="recent">Explore everyone</button></section>`;
+  } else {
+    cards = `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">Write a post</button></section>`;
+  }
   const content = `${demoBanner()}
     <div class="social-feed-tabs" role="group" aria-label="Feed selection">
       <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">Public feed</button>
@@ -4153,20 +4151,21 @@ function openComposer() {
   const policy=getWebPostingPolicy(state.profile||{},{admin:adminCapability});
   const limits=postLimits({subscribed:policy.subscribed,admin:policy.admin});
   const draft=loadDraft(localStorage,state.user.uid);
-  modalRoot.innerHTML=`<div class="modal-backdrop" data-modal-backdrop><section class="modal social-compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
-    <header class="modal-head"><h2 id="compose-title">New post</h2><button class="close-btn" type="button" data-close-modal aria-label="Close">${icon('close',20)}</button></header>
-    <div class="modal-body"><form class="form-grid" data-compose-form>
-    <div class="signal-segment" role="group" aria-label="Post editor view"><button type="button" data-compose-tab="write" aria-pressed="true">Write</button><button type="button" data-compose-tab="preview" aria-pressed="false">Preview</button></div>
-    <div class="signal-panel social-compose-audience">${signalArtwork()}${icon('globe',15)} Public feed</div>
-    <label class="sr-only" for="social-compose-text">Your public post</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required autofocus placeholder="Share a thought, a question, or something you learned…">${escapeHTML(draft)}</textarea>
-    <div class="social-compose-meta"><span>Draft saved on this device</span><span data-compose-count>${draft.length}/${limits.maxChars}</span></div>
-    <div class="social-compose-draft" data-compose-draft-controls><small>Saved privately on this browser for your current account.</small><button type="button" data-compose-clear>Clear draft</button></div>
-    <p class="social-compose-rule"><strong>Before you post</strong> Keep it respectful. Add a source link when sharing news.</p>
-    <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">Publish to the public feed?</h3><div class="social-compose-author">${avatar(state.profile,'sm')}<b>${escapeHTML(state.profile?.fullName || 'Tefsen member')}</b></div><p data-compose-preview-text></p><small>Anyone can read your post, display name, and username. Flagged posts stay private during review.</small></section>
+  modalRoot.innerHTML=`<div class="modal-backdrop social-compose-backdrop" data-modal-backdrop><section class="modal social-compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
+    <form data-compose-form>
+    <header class="modal-head"><button class="close-btn" type="button" data-close-modal aria-label="Back">${icon('arrow-left',22)}</button><h2 id="compose-title" tabindex="-1">New post</h2><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>Post</button></header>
+    <div class="modal-body form-grid">
+    <div class="signal-panel social-compose-audience">${signalArtwork()}${avatar(state.profile,'sm')}<span><strong>${escapeHTML(state.profile?.fullName || 'Posting profile')}</strong>${state.profile?.username ? `<small>@${escapeHTML(state.profile.username.replace(/^@+/, ''))}</small>` : ''}</span><span role="img" aria-label="Public feed">${icon('globe',19)}</span></div>
     <div class="form-error" data-compose-error role="status"></div>
-    <div class="social-compose-submit"><button class="btn btn-ghost" type="button" data-compose-edit hidden>Keep editing</button><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>Review post</button></div>
-    </form></div></section></div>`;
-  modalRoot.querySelector('[data-compose-form] textarea')?.focus();
+    <div class="signal-segment" role="group" aria-label="Post editor view"><button type="button" data-compose-tab="write" aria-pressed="true">Write</button><button type="button" data-compose-tab="preview" aria-pressed="false">Preview</button></div>
+    <div class="social-compose-field"><label for="social-compose-text">Your post</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required placeholder="An idea, a lesson, or news worth sharing…">${escapeHTML(draft)}</textarea></div>
+    <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">Post preview</h3><div class="social-compose-author">${avatar(state.profile,'sm')}<b>${escapeHTML(state.profile?.fullName || 'Tefsen member')}</b></div><p data-compose-preview-text></p><small data-compose-confirm-note hidden>Anyone can read your post, display name, and username. Flagged posts stay private during review.</small></section>
+    <div class="social-compose-meta"><span data-compose-draft-status>${draft.trim() ? 'Draft saved on this device' : 'Character limit'}</span><span data-compose-count>${draft.trim().length}/${limits.maxChars}</span></div>
+    <progress class="social-compose-progress" aria-label="Draft length" data-compose-progress value="${draft.trim().length}" max="${limits.maxChars}"></progress>
+    <div class="social-compose-draft" data-compose-draft-controls ${draft.trim() ? '' : 'hidden'}><button type="button" data-compose-clear>Clear draft</button></div>
+    <div class="social-compose-rule">${icon('info',20)}<div><strong>Before you post</strong><p>Keep it respectful. Posts with flagged words stay private during review. Add a source link when sharing news.</p></div></div>
+    </div></form></section></div>`;
+  modalRoot.querySelector('#compose-title')?.focus();
 }
 function openReportModal(postId) {
   const options=REPORT_REASONS.map(reason=>`<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('');
@@ -4423,13 +4422,7 @@ async function handleClick(event) {
   const composeTab = event.target.closest('[data-compose-tab]');
   if (composeTab) {
     if (composeTab.form.dataset.submitting || composeTab.getAttribute('aria-pressed') === 'true') return;
-    if (composeTab.dataset.composeTab === 'write') showComposePreview(composeTab.form, '');
-    else composeTab.form.requestSubmit();
-    return;
-  }
-  const editPreview = event.target.closest('[data-compose-edit]');
-  if (editPreview) {
-    if (!editPreview.form.dataset.submitting) showComposePreview(editPreview.form, '');
+    showComposePreview(composeTab.form, composeTab.dataset.composeTab);
     return;
   }
   if (event.target.closest('[data-compose-clear]')) {
@@ -4639,7 +4632,7 @@ async function handleCompose(form) {
   errorEl.textContent='';
   if(!validation.valid){ errorEl.textContent=validation.message; return; }
   if (form.dataset.confirming !== 'true') {
-    showComposePreview(form, validation.content);
+    showComposePreview(form, 'confirm');
     return;
   }
   const { user, mode, profile } = state;
@@ -4666,20 +4659,23 @@ async function handleCompose(form) {
   });
 }
 
-function showComposePreview(form, text) {
-  const showingPreview = Boolean(text);
-  form.dataset.confirming = String(showingPreview);
+function showComposePreview(form, mode) {
+  const showingPreview = mode !== 'write';
+  const confirming = mode === 'confirm';
+  form.dataset.confirming = String(confirming);
   const field = form.elements.namedItem('content');
-  field.hidden = showingPreview;
-  form.querySelector('[data-compose-draft-controls]').hidden = showingPreview;
-  form.querySelector('[data-compose-edit]').hidden = !showingPreview;
+  field.closest('.social-compose-field').hidden = showingPreview;
+  form.querySelector('[data-compose-draft-controls]').hidden = showingPreview || !field.value.trim();
   form.querySelector('[data-compose-tab="write"]').setAttribute('aria-pressed', String(!showingPreview));
   form.querySelector('[data-compose-tab="preview"]').setAttribute('aria-pressed', String(showingPreview));
   const preview = form.querySelector('[data-compose-preview]');
+  const heading = preview.querySelector('h3');
   preview.hidden = !showingPreview;
-  preview.querySelector('[data-compose-preview-text]').textContent = text;
-  form.querySelector('button[type="submit"]').textContent = showingPreview ? 'Publish post' : 'Review post';
-  (showingPreview ? preview.querySelector('h3') : field).focus();
+  heading.textContent = confirming ? 'Publish to the public feed?' : 'Post preview';
+  preview.querySelector('[data-compose-preview-text]').textContent = field.value.trim() || 'Write something to see your post here.';
+  preview.querySelector('[data-compose-confirm-note]').hidden = !confirming;
+  form.querySelector('button[type="submit"]').textContent = confirming ? 'Publish post' : 'Post';
+  (showingPreview ? heading : field).focus();
 }
 function syncLikeButtons(postId, active, count, pending = false) {
   document.querySelectorAll('[data-like]').forEach((button) => {
@@ -5557,11 +5553,6 @@ async function withButton(button, task) {
 }
 
 function handleInput(event) {
-  if (event.target.matches('[data-compose-form] textarea[name="content"]')) {
-    const counter = event.target.form?.querySelector('[data-compose-count]');
-    if (counter) counter.textContent = event.target.value.length + '/1000';
-    return;
-  }
   const passportForm = event.target.closest?.('[data-student-passport-form]');
   if (passportForm) {
     updateStudentPassportFormQuality(passportForm);
@@ -5704,11 +5695,12 @@ document.addEventListener('input', event => {
   if(event.target.matches('[data-compose-form] textarea[name="content"]')) {
     const field=event.target;
     if(state.user?.uid)saveDraft(localStorage,state.user.uid,field.value);
-    const limit=Number(field.maxLength)||300;
-    const counter=field.form?.querySelector('[data-compose-count]');
-    if(counter)counter.textContent=field.value.length+'/'+limit;
-    const submit=field.form?.querySelector('button[type="submit"]');
-    if(submit && field.form?.dataset.submitting!=='true')submit.disabled=!field.value.trim();
+    const length = field.value.trim().length;
+    field.form.querySelector('[data-compose-count]').textContent = `${length}/${field.maxLength}`;
+    field.form.querySelector('[data-compose-progress]').value = length;
+    field.form.querySelector('[data-compose-draft-status]').textContent = length ? 'Draft saved on this device' : 'Character limit';
+    field.form.querySelector('[data-compose-draft-controls]').hidden = !length;
+    if (field.form.dataset.submitting !== 'true') field.form.querySelector('button[type="submit"]').disabled = !length;
     return;
   }
   if (event.target.matches('[data-opportunity-search]')) {
@@ -5736,7 +5728,12 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('keydown', event => {
   if (trapModalKeyboard(event)) return;
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k') { event.preventDefault(); document.querySelector('[data-global-search-form] input')?.focus(); }
+  if (state.user && (event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k') {
+    event.preventDefault();
+    const search = document.querySelector('[data-global-search-form] input');
+    if (search) search.focus();
+    else go('search');
+  }
   if (event.key==='Escape' && state.ui.profileMenu) { state.ui.profileMenu = false; syncProfileMenu(); }
 });
 

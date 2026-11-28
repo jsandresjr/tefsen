@@ -9,6 +9,13 @@ export const FREE_POSTS_PER_DAY = 20;
 export const PAID_POSTS_PER_DAY = 40;
 const DRAFT_PREFIX = 'tefsen-web-text-draft-v1:';
 
+export function communityPostTitle(title, body) {
+  const heading = String(title || '').trim();
+  const text = String(body || '').trim();
+  // Android and older Web posts generated their titles at different lengths.
+  return heading === text.slice(0, FREE_POST_CHARS).trimEnd() || heading === text.slice(0, 100).trimEnd() ? '' : heading;
+}
+
 export function postLimits({ subscribed = false, admin = false } = {}) {
   return {
     maxChars: subscribed || admin ? PAID_POST_CHARS : FREE_POST_CHARS,

@@ -534,6 +534,20 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
   }, errorCallback);
 }
 
+export function subscribeFollowedAuthors(mode, userId, onChange, onError) {
+  if (mode === 'demo') {
+    onChange(new Set(['demo-kasuni', 'demo-amaya']));
+    return () => {};
+  }
+
+  const following = collection(db, C.users, userId, S.following);
+  return onSnapshot(following, { includeMetadataChanges: true }, snapshot => {
+    if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+      onChange(new Set(snapshot.docs.map(row => row.id)));
+    }
+  }, onError);
+}
+
 export async function getDailyPostUsage(mode, userId) {
   const dayKey = utcDayKey();
   if (!userId) return { dayKey, textPosts: 0, imagePosts: 0, totalPosts: 0 };

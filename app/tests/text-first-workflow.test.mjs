@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   postLimits,validateTextPost,draftStorageKey,saveDraft,loadDraft,clearDraft,draftSubmissionId,finishDraftSubmission,
-  normalizeSearch,chooseSearchMode,rankPeople,filterPosts
+  normalizeSearch,chooseSearchMode,rankPeople,filterPosts,communityPostTitle
 } from '../js/services/text-first-workflow.mjs';
 import {avatarCropRect} from '../js/services/avatar-crop-math.mjs';
 import {validatePhotoSource,MAX_PROFILE_SOURCE_BYTES} from '../js/services/profile-photo-policy.mjs';
@@ -20,6 +20,12 @@ test('free/paid/admin limits and text guards',()=>{
   assert.equal(validateTextPost('A'.repeat(301),postLimits()).valid,false);
   assert.equal(validateTextPost('A'.repeat(1000),postLimits({subscribed:true})).valid,true);
   assert.equal(validateTextPost('A'.repeat(1001),postLimits({subscribed:true})).valid,false);
+});
+test('native and older web generated titles do not duplicate the post body',()=>{
+  const body = 'Something worth sharing. '.repeat(14).trim();
+  assert.equal(communityPostTitle(body.slice(0, 300).trimEnd(), body), '');
+  assert.equal(communityPostTitle(body.slice(0, 100).trimEnd(), body), '');
+  assert.equal(communityPostTitle('Something worth sharing.', body), 'Something worth sharing.');
 });
 test('drafts remain private to their owning account and clear explicitly',()=>{
   const storage=fakeStorage();

@@ -8,8 +8,8 @@ html.tefsen-v2 .tefsen-text-social {
   --social-muted:var(--tefsen-muted);
   --social-inverse:var(--tefsen-on-accent);
   --social-accent:var(--tefsen-accent);
-  --top:64px;
-  --left:206px;
+  --top:calc(64px + env(safe-area-inset-top));
+  --left:0px;
   --right:0px;
   min-height:100dvh;
   background:var(--social-bg)!important;
@@ -23,8 +23,15 @@ html.tefsen-v2 .tefsen-text-social textarea{font-family:inherit}
 html.tefsen-v2 .tefsen-text-social button:focus-visible,
 html.tefsen-v2 .tefsen-text-social a:focus-visible{outline:2px solid var(--social-text);outline-offset:3px}
 html.tefsen-v2 .tefsen-text-social .topbar{
+  display:grid!important;
+  position:fixed!important;
+  left:50%!important;
+  right:auto!important;
+  translate:-50% 0;
+  width:min(100%,680px);
   height:var(--top)!important;
-  grid-template-columns:var(--left) minmax(0,1fr) 178px!important;
+  padding-top:env(safe-area-inset-top);
+  grid-template-columns:minmax(0,1fr) auto!important;
   background:var(--social-bg)!important;
   border-bottom:1px solid var(--social-border)!important;
   box-shadow:none!important;
@@ -32,57 +39,21 @@ html.tefsen-v2 .tefsen-text-social .topbar{
 }
 html.tefsen-v2 .tefsen-text-social .topbar-brand{
   border:0;background:transparent;color:var(--social-text);cursor:pointer;display:flex;align-items:center;
-  gap:13px;padding:0 26px;font-size:23px;font-weight:780;letter-spacing:-.04em;
+  gap:9px;padding:0 20px;font-size:24px;font-weight:900;letter-spacing:-.025em;
 }
 html.tefsen-v2 .tefsen-text-social .topbar-brand span{color:var(--social-text)!important;background:none!important;-webkit-text-fill-color:currentColor!important}
-html.tefsen-v2 .tefsen-text-social .topbar-center{padding:0 28px!important}
-html.tefsen-v2 .tefsen-text-social .global-search{max-width:660px}
-html.tefsen-v2 .tefsen-text-social .global-search input{
-  height:43px!important;border-radius:99px!important;
-  border:1px solid var(--social-border)!important;background:var(--social-surface)!important;
-  color:var(--social-text)!important;box-shadow:none!important;
-}
-html.tefsen-v2 .tefsen-text-social .global-search input::placeholder{color:var(--social-muted)!important}
-html.tefsen-v2 .tefsen-text-social .global-search .search-icon{color:var(--social-muted)!important}
-html.tefsen-v2 .tefsen-text-social .topbar-actions{gap:5px;padding:0 16px!important}
-html.tefsen-v2 .tefsen-text-social .topbar-actions .icon-button,
-html.tefsen-v2 .tefsen-text-social .top-avatar{
+html.tefsen-v2 .tefsen-text-social .topbar-actions{gap:3px;padding:0 12px!important}
+html.tefsen-v2 .tefsen-text-social .topbar-actions .icon-button{
+  width:48px;height:48px;
   background:transparent!important;border:0!important;color:var(--social-text)!important;box-shadow:none!important;border-radius:50%!important;
 }
-html.tefsen-v2 .tefsen-text-social .top-avatar .avatar{width:34px;height:34px;border-radius:50%}
-html.tefsen-v2 .tefsen-text-social .social-search-trigger{display:none!important}
-html.tefsen-v2 .tefsen-text-social .sidebar{
-  width:var(--left)!important;top:var(--top)!important;padding:27px 15px!important;
-  background:var(--social-bg)!important;border-right:1px solid var(--social-border)!important;
-}
-html.tefsen-v2 .tefsen-text-social .nav-list{gap:9px}
-html.tefsen-v2 .tefsen-text-social .nav-item{
-  border:0!important;background:transparent!important;color:var(--social-muted)!important;min-height:52px;
-  font-weight:620;border-radius:13px!important;font-size:16px;padding:0 18px;box-shadow:none;
-}
-html.tefsen-v2 .tefsen-text-social .nav-item .nav-icon{color:inherit}
-html.tefsen-v2 .tefsen-text-social .nav-item:hover{
-  background:var(--social-raised)!important;color:var(--social-text)!important;
-}
-html.tefsen-v2 .tefsen-text-social .nav-item.active{
-  background:var(--tefsen-container)!important;color:var(--tefsen-on-container)!important;
-}
-html.tefsen-v2 .tefsen-text-social .social-sidebar-compose{
-  border:1px solid var(--social-accent);color:var(--social-inverse);background:var(--social-accent);
-  display:inline-flex;align-items:center;justify-content:center;gap:10px;
-  font-weight:720;cursor:pointer;border-radius:99px;min-height:46px;padding:0 22px;
-}
-html.tefsen-v2 .tefsen-text-social .social-sidebar-compose{width:100%;margin-top:24px}
-html.tefsen-v2 .tefsen-text-social .social-sidebar-footer{display:grid;gap:7px;border-top:1px solid var(--social-border);margin-top:35px;padding:18px 14px}
-html.tefsen-v2 .tefsen-text-social .social-sidebar-footer a,
-html.tefsen-v2 .tefsen-text-social .social-sidebar-footer button{border:0;background:none;text-align:left;color:var(--social-muted);font-size:13px;padding:7px 0;display:flex;align-items:center;gap:9px;cursor:pointer}
-html.tefsen-v2 .tefsen-text-social .main-area{padding-top:var(--top)!important;padding-left:var(--left)!important;padding-right:0!important;min-width:0!important;background:var(--social-bg)!important}
+html.tefsen-v2 .tefsen-text-social .main-area{margin:0!important;padding:var(--top) 0 0!important;min-width:0!important;background:var(--social-bg)!important}
 html.tefsen-v2 .tefsen-text-social .content-wrap{
-  width:min(100%,680px)!important;padding:10px 20px 80px!important;
+  width:min(100%,680px)!important;padding:8px 20px calc(84px + env(safe-area-inset-bottom))!important;
   margin:0 auto!important;
 }
 html.tefsen-v2 .tefsen-text-social .content-wrap.wide{width:min(100%,880px)!important}
-html.tefsen-v2 .tefsen-text-social .social-feed-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:999px;background:var(--social-raised);margin:0 0 12px}
+html.tefsen-v2 .tefsen-text-social .social-feed-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:4px;border-radius:999px;background:var(--social-raised);margin:0 0 10px}
 html.tefsen-v2 .tefsen-text-social .social-feed-tabs button{min-height:44px;border:0;border-radius:999px;background:transparent;color:var(--social-muted);padding:0 16px;cursor:pointer}
 html.tefsen-v2 .tefsen-text-social .social-feed-tabs button.active{background:var(--social-surface);color:var(--social-text)}
 html.tefsen-v2 .tefsen-text-social .social-feed-list{display:grid;gap:0}
@@ -101,7 +72,7 @@ html.tefsen-v2 .tefsen-text-social .social-post-card .post-body{margin:5px 0 2px
 html.tefsen-v2 .tefsen-text-social .social-post-card .post-body h3{font-size:17px!important;font-weight:700;line-height:1.45;color:var(--social-text)!important}
 html.tefsen-v2 .tefsen-text-social .social-post-card .post-body p{font-family:var(--tefsen-serif);font-size:1.125rem!important;line-height:1.45;color:var(--social-text)!important;white-space:pre-wrap;overflow-wrap:anywhere}
 html.tefsen-v2 .tefsen-text-social .social-read-more{color:var(--social-accent);font-size:13px;display:inline-block;margin-top:5px}
-html.tefsen-v2 .tefsen-text-social .social-post-card .post-actions{display:grid!important;grid-template-columns:auto auto 1fr auto!important;border:0!important;gap:4px;margin:0 0 0 43px;padding:0!important}
+html.tefsen-v2 .tefsen-text-social .social-post-card .post-actions{display:grid!important;grid-template-columns:auto auto 1fr auto!important;border:0!important;gap:2px;margin:0;padding:0!important}
 html.tefsen-v2 .tefsen-text-social .social-post-card .action-btn{
   display:flex!important;align-items:center;justify-content:center;gap:7px;
   background:transparent!important;color:var(--social-muted)!important;border:0!important;box-shadow:none!important;padding:0 8px!important;min-width:44px;min-height:44px;border-radius:10px!important;
@@ -159,38 +130,27 @@ html.tefsen-v2 .social-compose-modal .social-compose-author{display:flex;align-i
 html.tefsen-v2 .social-compose-modal .social-compose-author .avatar{width:46px;height:46px;border-radius:50%}
 html.tefsen-v2 .social-compose-modal .social-compose-author b{font-size:15px;display:block}
 html.tefsen-v2 .social-compose-modal .social-compose-author small{display:block;color:var(--tefsen-muted);margin-top:4px}
-html.tefsen-v2 .social-compose-modal .social-compose-text{min-height:230px!important;resize:vertical;padding:20px!important;border:1px solid var(--tefsen-border)!important;border-radius:20px!important;background:var(--tefsen-bg)!important;color:var(--tefsen-text)!important;font-size:16px;line-height:1.7}
+html.tefsen-v2 .social-compose-modal .social-compose-text{min-height:210px!important;resize:vertical;padding:14px!important;border:1px solid var(--tefsen-border)!important;border-radius:var(--tefsen-shape)!important;color:var(--tefsen-text)!important;font:1.25rem/1.5 var(--tefsen-serif)!important}
 html.tefsen-v2 .social-compose-modal .social-compose-text::placeholder{color:var(--tefsen-muted)}
 html.tefsen-v2 .social-compose-modal .social-compose-meta{display:flex;justify-content:space-between;color:var(--tefsen-muted);font-size:12px;gap:12px}
-html.tefsen-v2 .social-compose-modal .social-compose-rule{color:var(--tefsen-muted);font-size:13px;line-height:1.6;margin:18px 0}
-html.tefsen-v2 .social-compose-modal .social-compose-submit{display:flex;justify-content:space-between;align-items:center;gap:14px}
-html.tefsen-v2 .social-compose-modal .social-compose-submit>span{font-size:12px;color:var(--tefsen-muted)}
 html.tefsen-v2 .social-compose-modal .btn-primary{background:var(--tefsen-accent)!important;color:var(--tefsen-on-accent)!important;border-color:var(--tefsen-accent)!important;border-radius:99px!important;padding:11px 25px!important;box-shadow:none!important}
-html.tefsen-v2 .tefsen-text-social .mobile-bottom{display:none}
-@media(max-width:900px){
-  html.tefsen-v2 .tefsen-text-social{--left:0px;--top:56px}
-  html.tefsen-v2 .tefsen-text-social .topbar{grid-template-columns:minmax(0,1fr) auto!important}
-  html.tefsen-v2 .tefsen-text-social .topbar-brand{padding:0 15px;font-size:23px}
-  html.tefsen-v2 .tefsen-text-social .topbar-center{display:none!important}
-  html.tefsen-v2 .tefsen-text-social .topbar-actions{padding:0 10px!important}
-  html.tefsen-v2 .tefsen-text-social .social-search-trigger{display:grid!important}
-  html.tefsen-v2 .tefsen-text-social .top-avatar{display:none!important}
-  html.tefsen-v2 .tefsen-text-social .sidebar{display:none!important}
-  html.tefsen-v2 .tefsen-text-social .main-area{padding:var(--top) 0 0!important}
-  html.tefsen-v2 .tefsen-text-social .content-wrap,
-  html.tefsen-v2 .tefsen-text-social .content-wrap.wide{max-width:680px!important;padding:10px 16px calc(84px + env(safe-area-inset-bottom))!important}
-  html.tefsen-v2 .tefsen-text-social .mobile-bottom{
+html.tefsen-v2 .tefsen-text-social .mobile-bottom{
     display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:8px;
-    position:fixed!important;bottom:calc(8px + env(safe-area-inset-bottom))!important;
-    left:50%!important;right:auto!important;translate:-50% 0;width:min(480px,calc(100% - 24px))!important;height:auto!important;
+    position:fixed!important;bottom:calc(6px + env(safe-area-inset-bottom))!important;
+    left:50%!important;right:auto!important;translate:-50% 0;width:min(480px,calc(100% - 32px))!important;height:auto!important;
     padding:0!important;z-index:50!important;background:none!important;border:0!important;box-shadow:none!important;
   }
   html.tefsen-v2 .tefsen-text-social .social-dock{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:4px;background:var(--social-surface);border:1px solid var(--social-border);border-radius:999px;box-shadow:0 4px 20px #0003}
-  html.tefsen-v2 .tefsen-text-social .mobile-bottom button{position:relative;min-width:0;min-height:48px;border:0!important;background:transparent!important;color:var(--social-muted)!important;border-radius:999px!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:5px!important;cursor:pointer}
+  html.tefsen-v2 .tefsen-text-social .mobile-bottom button{position:relative;min-width:0;min-height:54px;border:0!important;background:transparent!important;color:var(--social-muted)!important;border-radius:999px!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 2px!important;cursor:pointer}
   html.tefsen-v2 .tefsen-text-social .mobile-bottom button.active{color:var(--tefsen-on-container)!important;background:var(--tefsen-container)!important}
-  html.tefsen-v2 .tefsen-text-social .mobile-bottom .social-dock-post{flex-direction:row;width:76px;background:var(--social-accent)!important;color:var(--social-inverse)!important;box-shadow:0 4px 20px #0003}
+  html.tefsen-v2 .tefsen-text-social .mobile-bottom .social-dock-post{flex-direction:row;align-self:center;gap:6px;min-height:56px;padding-inline:16px!important;background:var(--tefsen-action)!important;color:var(--tefsen-action-ink)!important;box-shadow:0 4px 20px #0003}
   html.tefsen-v2 .tefsen-text-social .mobile-bottom button span{font-size:11px;font-weight:600}
   html.tefsen-v2 .tefsen-text-social .mobile-bottom button small{position:absolute;top:0;right:20%;border-radius:99px;background:var(--tefsen-error-surface);color:var(--tefsen-error);font-size:10px;padding:0 5px}
+html.tefsen-v2 .profile-dropdown{right:max(8px,calc((100% - 656px) / 2))!important;top:calc(64px + env(safe-area-inset-top))!important}
+@media(max-width:370px){
+  html.tefsen-v2 .tefsen-text-social .topbar-brand{font-size:21px;padding-inline:12px 0}
+  html.tefsen-v2 .tefsen-text-social .topbar-actions{padding-inline:4px!important}
+  html.tefsen-v2 .tefsen-text-social .topbar-actions .icon-button{width:44px}
 }
 @media(max-width:520px){
   html.tefsen-v2 .tefsen-text-social .social-post-card .post-body p{font-size:1.063rem!important}
@@ -266,7 +226,7 @@ html.tefsen-v2 .tefsen-text-social .section-card{border-color:var(--social-borde
 /* Android-parity controls: character drafts, search modes, keyboard safety. */
 html.tefsen-v2 .social-compose-modal .social-compose-draft{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--tefsen-muted);font-size:12px}
 html.tefsen-v2 .social-compose-modal .social-compose-draft button{border:1px solid var(--tefsen-border);border-radius:999px;background:var(--tefsen-bg);color:var(--tefsen-text);min-height:36px;padding:0 15px;cursor:pointer}
-html.tefsen-v2 .social-compose-modal .social-compose-submit button:disabled{opacity:.45;cursor:not-allowed}
+html.tefsen-v2 .social-compose-modal .modal-head button:disabled{opacity:.45;cursor:not-allowed}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:18px 0}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs button{border:1px solid var(--social-border);background:transparent;color:var(--social-muted);padding:12px;border-radius:13px;cursor:pointer}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs button.active{background:var(--social-raised);border-color:var(--social-text);color:var(--social-text)}
@@ -274,7 +234,6 @@ html.tefsen-v2 .tefsen-text-social .social-search-form input[type="search"]{min-
 @media (max-width:900px){
   html.tefsen-v2 body:has(input:focus,textarea:focus,[contenteditable="true"]:focus) .tefsen-text-social .mobile-bottom{display:none!important}
   html.tefsen-v2 body:has(input:focus,textarea:focus,[contenteditable="true"]:focus) .tefsen-text-social .main-area{padding-bottom:env(safe-area-inset-bottom)!important}
-  html.tefsen-v2 .social-compose-modal{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px)!important}
 }
 @media (prefers-reduced-motion: reduce){
   html.tefsen-v2 .social-compose-modal *, html.tefsen-v2 .tefsen-text-social .social-search *{animation:none!important;transition:none!important;scroll-behavior:auto!important}

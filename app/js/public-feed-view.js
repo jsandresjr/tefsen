@@ -1,31 +1,33 @@
-import { escapeHTML, icon, initials, relativeTime } from './utils.js';
+import { escapeHTML, icon } from './utils.js';
 import { mergePublicFeedPage, validPublicEntryId } from './services/public-feed-model.mjs';
 import { readPublicFeed } from './services/public-feed-service.js';
+import { communityPostTitle } from './services/text-first-workflow.mjs?v=78';
 import { brandMark, signalArtwork } from './signal-design.js';
 
 export function feedIntroMarkup(compact = false) {
   return `<section class="signal-panel feed-intro${compact ? ' feed-intro-compact' : ''}">
     ${signalArtwork(!compact)}
-    <p>Open to everyone</p><h1>Written${compact ? ' ' : '<br>'}in public.</h1>
+    <p>Open to everyone</p><${compact ? 'h2' : 'h1'}>Written${compact ? ' ' : '<br>'}in public.</${compact ? 'h2' : 'h1'}>
   </section>`;
 }
 
 function entryMarkup(entry, { link = false, reply = false } = {}) {
   const { id, authorName, authorUsername, title, body, createdAtMillis } = entry;
   const date = new Date(createdAtMillis);
-  const showTitle = !reply && title.trim() && title !== body.trim().slice(0, 100).trim();
+  const heading = communityPostTitle(title, body);
+  const text = heading ? `${heading}\n\n${body}` : body;
+  const initial = [...authorName.trim()][0]?.toUpperCase() || '';
+  const avatar = `<span class="public-avatar" aria-hidden="true">${escapeHTML(initial)}</span>`;
   return `<article class="public-entry${link ? ' public-timeline-entry' : ''}${reply ? ' public-reply' : ''}">
-    ${link ? `<span class="public-avatar" aria-hidden="true">${escapeHTML(initials(authorName))}</span>` : ''}
+    ${link ? avatar : ''}
     <div class="public-entry-copy">
     <header>
-      ${!link ? `<span class="public-avatar" aria-hidden="true">${escapeHTML(initials(authorName))}</span>` : ''}
+      ${link ? '' : avatar}
       <div class="public-entry-author"><strong>${escapeHTML(authorName)}</strong>
-        <div>${authorUsername ? `<span>@${escapeHTML(authorUsername.replace(/^@+/, ''))}</span>` : ''}
-          <time datetime="${date.toISOString()}">${escapeHTML(relativeTime(date))}</time></div>
+        <div>${authorUsername ? `<span>@${escapeHTML(authorUsername.replace(/^@+/, ''))} · </span>` : ''}<time datetime="${date.toISOString()}">${escapeHTML(date.toLocaleDateString(undefined, { dateStyle: 'medium' }))}</time></div>
       </div>
     </header>
-    ${showTitle ? `<h3>${escapeHTML(title)}</h3>` : ''}
-    <p class="${link ? 'public-entry-excerpt' : ''}">${escapeHTML(body)}</p>
+    <p class="${link ? 'public-entry-excerpt' : ''}">${escapeHTML(text)}</p>
     ${link ? `<a class="public-open-thread" href="#/post/${id}" aria-label="Read conversation by ${escapeHTML(authorName)}">Read conversation ${icon('arrow-right', 16)}</a>` : ''}
     </div>
   </article>`;
@@ -37,7 +39,7 @@ export function createPublicFeedView(root) {
   let homeScroll = 0;
 
   function leave({ reset = false } = {}) {
-    if (view?.postId === null) homeScroll = window.scrollY;
+    if (view?.postId === null) homeScroll = view.main.scrollTop;
     view = null;
     if (reset) {
       homePage = null;
@@ -58,39 +60,61 @@ export function createPublicFeedView(root) {
           ${isThread
             ? `<a class="public-icon" href="#/home" aria-label="Back to feed">${icon('arrow-left', 22)}</a><h1>Thread</h1>`
             : `<a class="public-brand" href="#/home">${brandMark()}<strong>Tefsen</strong></a>`}
+          ${isThread ? `<button class="public-icon public-jump" data-guest-jump type="button" aria-label="Jump to replies" hidden>${icon('comment', 21)}</button>` : ''}
           <button class="public-icon public-appearance" type="button" data-open-appearance aria-label="Appearance">${icon('palette', 22)}</button>
           <a class="public-sign-in" href="#/sign-in${returnPath}">Sign in</a>
         </div></header>
-        <main id="app-main" class="public-feed-main" tabindex="-1">
+        <main id="app-main" class="public-feed-main" data-guest-main tabindex="-1">
           ${isThread ? '<div data-guest-post></div>' : feedIntroMarkup()}
-          <div class="public-feed-heading"><h2>${isThread ? 'Public replies' : 'Latest posts'}</h2>
+          <div class="public-feed-heading" data-guest-heading ${isThread ? 'hidden' : ''}><h2 tabindex="-1">${isThread ? 'Public replies' : 'Latest posts'}</h2>
+            ${isThread ? '<span class="public-reply-count" data-guest-count hidden></span>' : ''}
             <button class="public-icon" data-guest-refresh type="button" aria-label="${isThread ? 'Refresh replies' : 'Refresh feed'}">${icon('refresh', 22)}</button>
           </div>
           <div data-guest-entries></div>
           <p class="public-feed-status" data-guest-status role="status"></p>
           <button class="public-more" data-guest-more type="button" hidden></button>
-          <aside class="public-join"><a class="signal-primary" href="#/join${returnPath}">${isThread ? 'Create an account to reply' : 'Join the conversation'} ${icon('arrow-right', 20)}</a></aside>
         </main>
+        ${isThread ? '' : `<button class="public-back-top public-icon" data-guest-top type="button" aria-label="Back to top" hidden>${icon('arrow-right', 20)}</button>`}
+        <footer class="public-join"><a class="signal-primary" href="#/join${returnPath}">${isThread ? 'Create an account to reply' : 'Join the conversation'} ${icon('arrow-right', 20)}</a></footer>
       </div>`;
     const select = name => root.querySelector(`[data-guest-${name}]`);
     Object.assign(current, {
-      post: select('post'), entries: select('entries'), status: select('status'),
-      refresh: select('refresh'), more: select('more')
+      post: select('post'), entries: select('entries'), status: select('status'), main: select('main'),
+      refresh: select('refresh'), more: select('more'), heading: select('heading'),
+      jump: select('jump'), count: select('count')
     });
     current.refresh.addEventListener('click', () => load(current));
     current.more.addEventListener('click', () => load(current, current.failure ? current.retry : current.page?.next));
+    current.jump?.addEventListener('click', () => {
+      const heading = current.heading.querySelector('h2');
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start' });
+    });
+    const top = select('top');
+    if (top) {
+      current.main.addEventListener('scroll', () => { top.hidden = current.main.scrollTop < current.main.clientHeight; }, { passive: true });
+      top.addEventListener('click', () => {
+        current.main.focus({ preventScroll: true });
+        current.main.scrollTop = 0;
+      });
+    }
     updateContent(current);
     updateStatus(current);
     requestAnimationFrame(() => {
-      if (view === current) window.scrollTo(0, isThread ? 0 : homeScroll);
+      if (view === current && !isThread) current.main.scrollTop = homeScroll;
     });
     if (!current.page) void load(current);
   }
 
   function updateContent(current) {
     const { page, postId } = current;
-    if (current.post) current.post.innerHTML = page?.post ? `<div class="signal-panel public-conversation">
-      <div class="public-conversation-label">${signalArtwork()}${icon('globe', 15)} Public post</div>${entryMarkup(page.post)}</div>` : '';
+    if (current.post) {
+      current.post.innerHTML = page?.post ? `<div class="signal-panel public-conversation">
+        <div class="signal-panel public-conversation-label">${signalArtwork()}${icon('globe', 16)} Public post</div>${entryMarkup(page.post)}</div>` : '';
+      current.heading.hidden = current.jump.hidden = !page?.post;
+      current.count.hidden = !page?.post || Boolean(page.next);
+      current.count.textContent = current.count.hidden ? '' : String(page.entries.length);
+    }
     current.entries.innerHTML = (page?.entries || []).map(entry =>
       entryMarkup(entry, { link: postId === null, reply: postId !== null })).join('');
   }
