@@ -1,9 +1,10 @@
-import { auth, db } from '../firebase-client.js';
+import { auth, db, firebaseApp } from '../firebase-client.js';
 import {
-  onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, createUserWithEmailAndPassword,
   sendPasswordResetEmail, sendEmailVerification, reload, signOut, GoogleAuthProvider, signInWithPopup, updateProfile
 } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
 import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
 import { DEMO_USERS } from './demo-data.js';
 import { buildNewAccountDocument, buildExistingAccountProfilePatch } from './account-bootstrap-service.js';
 
@@ -55,7 +56,7 @@ export function observeAuth(mode, callback) {
       }
       void ensureUserDocument(user)
         .catch(error => console.error('Tefsen account bootstrap failed:', error))
-        .finally(() => callback(user));
+        .finally(() => { if (auth.currentUser === user) callback(user); });
     });
   }
   demoListeners.add(callback);
@@ -63,14 +64,35 @@ export function observeAuth(mode, callback) {
   return () => demoListeners.delete(callback);
 }
 
-export async function signIn(mode, email, password) {
+function parseLoginIdentifier(raw) {
+  const value = raw.trim();
+  if (!value.startsWith('@') && value.includes('@')) return { email: value };
+  const username = value.replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9_]{2,24}$/.test(username)) throw new Error('Enter a valid email or username.');
+  return { username };
+}
+
+function usernameAuthCall(name) {
+  return httpsCallable(getFunctions(firebaseApp, 'us-central1'), name, { timeout: 20000 });
+}
+
+export async function signIn(mode, identifier, password) {
   if (mode === 'firebase') {
-    const credential = await signInWithEmailAndPassword(auth, email, password);
-    await ensureUserDocument(credential.user);
-    return credential;
+    const { email, username } = parseLoginIdentifier(identifier);
+    if (email) return signInWithEmailAndPassword(auth, email, password);
+    try {
+      const { data } = await usernameAuthCall('signInWithUsername')({ username, password });
+      if (typeof data?.customToken !== 'string' || !data.customToken) throw new Error('Sign-in could not be completed.');
+      return await signInWithCustomToken(auth, data.customToken);
+    } catch (error) {
+      if (error.code === 'functions/unauthenticated' && error.details?.reason !== 'INVALID_LOGIN') {
+        throw new Error('Username sign-in is unavailable. Use your email to sign in.', { cause: error });
+      }
+      throw error;
+    }
   }
-  if (!email || !password) throw new Error('Enter your email and password.');
-  const base = { ...DEMO_USERS[0], email, displayName: DEMO_USERS[0].fullName };
+  if (!identifier || !password) throw new Error('Enter your email or username and password.');
+  const base = { ...DEMO_USERS[0], email: identifier, displayName: DEMO_USERS[0].fullName };
   localStorage.setItem(DEMO_KEY, JSON.stringify(base));
   emitDemo(base);
   return { user: base };
@@ -114,8 +136,11 @@ export async function signInGoogle(mode) {
   return { user };
 }
 
-export async function resetPassword(mode, email) {
-  if (mode === 'firebase') return sendPasswordResetEmail(auth, email);
+export async function resetPassword(mode, identifier) {
+  if (mode === 'firebase') {
+    const { email, username } = parseLoginIdentifier(identifier);
+    return email ? sendPasswordResetEmail(auth, email) : usernameAuthCall('resetPasswordForUsername')({ username });
+  }
   return true;
 }
 

@@ -22,6 +22,8 @@ const SVG_PATHS = {
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 15-5-5L5 20"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 1.3-3.1 1.8 1.8 0 0 1 1.3-3H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><path d="M7.5 11h.01M10 7.5h.01M14 7.5h.01M17 10.5h.01"/>',
+  refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7A7 7 0 0 1 18 6.1l2 3.9M4 14l2 3.9A7 7 0 0 0 17.9 17"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>'
 };
 
@@ -82,7 +84,9 @@ export function debounce(fn, delay = 300) {
 export function uid(prefix = 'id') { return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`; }
 export function routeParts() {
   const raw = (location.hash || '#/home').replace(/^#\/?/, '');
-  return raw.split('/').filter(Boolean).map(decodeURIComponent);
+  return raw.split('/').filter(Boolean).map(segment => {
+    try { return decodeURIComponent(segment); } catch { return segment; }
+  });
 }
 export function go(path) { location.hash = path.startsWith('#') ? path : `#/${path.replace(/^\//, '')}`; }
 export function toast(message, type = '') {

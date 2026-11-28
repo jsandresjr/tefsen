@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  postLimits,validateTextPost,draftStorageKey,saveDraft,loadDraft,clearDraft,
+  postLimits,validateTextPost,draftStorageKey,saveDraft,loadDraft,clearDraft,draftSubmissionId,finishDraftSubmission,
   normalizeSearch,chooseSearchMode,rankPeople,filterPosts
 } from '../js/services/text-first-workflow.mjs';
 import {avatarCropRect} from '../js/services/avatar-crop-math.mjs';
@@ -29,6 +29,21 @@ test('drafts remain private to their owning account and clear explicitly',()=>{
   assert.equal(loadDraft(storage,'user-b'),'');
   clearDraft(storage,'user-a');
   assert.equal(loadDraft(storage,'user-a'),'');
+});
+test('moderated draft retries reuse an ID and completing an older attempt preserves a new draft', () => {
+  const storage = fakeStorage();
+  const first = draftSubmissionId(storage, 'user', 'hello');
+  assert.equal(draftSubmissionId(storage, 'user', 'hello'), first);
+  assert.notEqual(draftSubmissionId(storage, 'another', 'hello'), first);
+  assert.notEqual(draftSubmissionId(storage, 'user', 'hello', 'thread-one'), first);
+  assert.equal(loadDraft(storage, 'user', 'thread-one'), 'hello');
+  saveDraft(storage, 'user', 'changed');
+  const second = draftSubmissionId(storage, 'user', 'changed');
+  assert.notEqual(second, first);
+  finishDraftSubmission(storage, 'user', first);
+  assert.equal(loadDraft(storage, 'user'), 'changed');
+  finishDraftSubmission(storage, 'user', second);
+  assert.equal(loadDraft(storage, 'user'), '');
 });
 test('people mode, @ normalization and exact/prefix ranking',()=>{
   const people=[

@@ -1,5 +1,7 @@
 import { auth, db, storage } from '../firebase-client.js';
-import { validatePhotoSource, preparePhotoBase64, updateProfilePhoto } from './profile-photo-callable.js';
+import { preparePhotoBase64, updateProfilePhoto } from './profile-photo-callable.js';
+import { validatePhotoSource } from './profile-photo-policy.mjs';
+import { publishCommunityReply, removeCommunityPost } from './community-write-service.js';
 import { SCHEMA, FIELD_ALIASES } from '../config/schema.js';
 import { pick, uid, timestampToDate } from '../utils.js';
 import { DEMO_USERS, DEMO_POSTS, DEMO_COMMENTS } from './demo-data.js';
@@ -7,7 +9,7 @@ import { isPublicProfileActivity, projectPublicUser, resolveProfilePhotoForUpdat
 import { buildPublicProfileRecord, normalizePublicProfileRecord } from './public-profile-record-service.js';
 import { validateSuccessStoryDraft } from './success-story-service.js';
 import { validateJourneyStoryDraft } from './journey-story-service.js';
-import { normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js';
+import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js';
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
 import {
   collection, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, writeBatch,
@@ -137,7 +139,7 @@ export async function getUserSettings(mode, userId) {
 
     // Settings schema v1 only supported dark mode. Preserve a local v2
     // appearance choice while production rules/documents are being migrated.
-    const settings = remoteSchema < 2
+    const settings = remoteSchema < 2 || isDevicePalette(cached.theme)
       ? normalizeUserSettings({ ...remote, theme:cached.theme })
       : remote;
 
@@ -167,6 +169,10 @@ export async function saveUserSettings(mode, userId, draft = {}) {
   };
 
   try {
+    if (isDevicePalette(settings.theme)) {
+      const remoteTheme = (await getDoc(ref)).data()?.theme;
+      payload.theme = ['system', 'light', 'dark'].includes(remoteTheme) ? remoteTheme : 'system';
+    }
     await setDoc(ref, payload);
     writeSettingsCache(userId, settings);
     return settings;
@@ -755,25 +761,24 @@ async function getPublicPostById(mode, postId) {
   return enrichPostAuthor(mode,normalizePost(row.data(),row.id));
 }
 
-export async function deletePost(mode, userId, postId) {
+export async function deletePost(mode, userId, postId, { admin = false } = {}) {
   if (!userId || !postId) throw new Error('Missing user or post ID.');
   if (mode === 'demo') {
     demoPosts = demoPosts.filter(post => String(post.id) !== String(postId));
     delete demoComments[postId];
     return true;
   }
-  await deleteDoc(doc(db, C.posts, String(postId)));
-
-  // New Web uploads use two deterministic owner slots. Delete both after the
-  // public post disappears; legacy random-name objects are left for trusted
-  // backend cleanup rather than broad client-side listing/deletion.
-  await Promise.allSettled(['1','2'].map(async slot => {
-    try {
-      await deleteObject(ref(storage,`post_images/${userId}/${postId}/${slot}`));
-    } catch (error) {
-      if (error?.code !== 'storage/object-not-found') throw error;
-    }
-  }));
+  await removeCommunityPost(String(postId), admin);
+  if (!admin) {
+    // Existing Web posts can still have deterministic owner image slots.
+    await Promise.allSettled(['1','2'].map(async slot => {
+      try {
+        await deleteObject(ref(storage,`post_images/${userId}/${postId}/${slot}`));
+      } catch (error) {
+        if (error?.code !== 'storage/object-not-found') throw error;
+      }
+    }));
+  }
   return true;
 }
 
@@ -920,7 +925,11 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
 
   return onSnapshot(q, snap => {
     const rows = snap.docs
-      .map(row => ({ id: row.id, ...row.data() }))
+      .map(row => {
+        const data = row.data();
+        return { ...data, id: row.id, content: data.body || data.content || data.text || '',
+          authorPhotoUrl: data.authorProfilePhotoUrl || data.authorPhotoUrl || '' };
+      })
       .sort((a, b) => {
         const at = timestampToDate(a.createdAt)?.getTime() || Number(a.createdAtMillis || 0) || 0;
         const bt = timestampToDate(b.createdAt)?.getTime() || Number(b.createdAtMillis || 0) || 0;
@@ -932,10 +941,10 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
   }, errorCallback);
 }
 
-export async function addComment(mode, user, profile, postId, text) {
+export async function addComment(mode, user, profile, postId, text, { commentId, guestPublic = false } = {}) {
   const cleanText = String(text || '').trim();
   if (!cleanText) throw new Error('Answer cannot be empty.');
-  if (cleanText.length > 5000) throw new Error('Answer is too long.');
+  if (cleanText.length > 1000) throw new Error('Keep your reply to 1,000 characters.');
 
   if (mode === 'demo') {
     const item = {
@@ -956,37 +965,7 @@ export async function addComment(mode, user, profile, postId, text) {
     return item;
   }
 
-  const canonicalPostId = String(postId);
-  const answerRef = doc(collection(db, C.posts, canonicalPostId, S.answers || 'answers'));
-  const nowMillis = Date.now();
-  const item = {
-    id: answerRef.id,
-    postId: canonicalPostId,
-    questionId: canonicalPostId,
-    parentPostId: canonicalPostId,
-    authorId: String(user.uid),
-    firebaseUid: String(user.uid),
-    userId: String(user.uid),
-    uid: String(user.uid),
-    authorName: profile?.fullName || user.displayName || 'Tefsen User',
-    authorPhotoUrl: profile?.photoUrl || user.photoURL || '',
-    profileImageUrl: profile?.photoUrl || user.photoURL || '',
-    content: cleanText,
-    text: cleanText,
-    answer: cleanText,
-    reply: cleanText,
-    type: 'answer',
-    status: 'published',
-    visibility: 'public',
-    sourcePlatform: 'web',
-    likeCount: 0,
-    createdAtMillis: nowMillis,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  };
-
-  await setDoc(answerRef, item);
-  return { ...item, createdAt: new Date(nowMillis).toISOString() };
+  return publishCommunityReply(user.uid, String(postId), commentId, cleanText, guestPublic);
 }
 
 function notificationReadKey(userId) {

@@ -1,7 +1,8 @@
 import { initFirebase, appCheck, auth } from './firebase-client.js';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, chooseSearchMode, rankPeople, filterPosts, normalizeSearch} from './services/text-first-workflow.mjs';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, normalizeSearch} from './services/text-first-workflow.mjs';
+import { publishCommunityPost } from './services/community-write-service.js';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus } from './services/auth-service.js';
 import {
@@ -37,9 +38,12 @@ import { buildSavedCommunityModel } from './services/saved-community-service.js'
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
 import { buildPrivacyRequestMailto } from './services/privacy-request-service.js';
 import {
-  defaultUserSettings, normalizeUserSettings, buildSettingsModel,
+  APPEARANCE_OPTIONS, appearanceLabel, defaultUserSettings, isDevicePalette,
+  normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js';
+import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js';
+import { validPublicEntryId } from './services/public-feed-model.mjs';
 import { postAcceptancePanelMarkup } from './post-acceptance-view.js';
 import {
   buildCommunityHomeModel, buildIntakeCommunityModel, buildSubjectCommunities, buildSubjectCommunityModel,
@@ -61,6 +65,7 @@ import {
 const root = document.getElementById('app-root');
 const modalRoot = document.getElementById('modal-root');
 const skipLink = document.querySelector('.skip-link');
+const guestFeed = createPublicFeedView(root);
 const DIALOG_FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let modalReturnFocus = null;
 let modalActive = false;
@@ -132,7 +137,8 @@ function activateModalAccessibility() {
   queueMicrotask(() => {
     const activeDialog = currentDialog();
     if (!activeDialog) return;
-    const preferred = activeDialog.querySelector('[autofocus], input:not([type="hidden"]), select, textarea, button, a[href]');
+    const preferred = activeDialog.querySelector('[autofocus]') ||
+      activeDialog.querySelector('input:not([type="hidden"]), select, textarea, button, a[href]');
     (preferred || activeDialog).focus({ preventScroll:true });
   });
 }
@@ -197,6 +203,7 @@ let reactionState = { saved: new Set(), liked: new Set() };
 let currentComments = [];
 let currentSearch = { users: [], posts: [] };
 const likeRequests = new Set();
+const replyRequests = new Set();
 let currentStudentPassport = null;
 let passportOnboardingJustCompleted = false;
 let currentJourneyStates = new Map();
@@ -223,6 +230,7 @@ let currentUserSettings = defaultUserSettings();
 const GOOGLE_PLAY_APP_URL = 'https://play.google.com/store/apps/details?id=com.tefsen.app';
 const GOOGLE_PLAY_SUBSCRIPTIONS_URL = 'https://play.google.com/store/account/subscriptions';
 let appStarted = false;
+let authStatusKnown = false;
 let feedHasLoaded=false;
 let lastRenderedRoute='';
 const scrollByRoute=new Map();
@@ -280,6 +288,7 @@ function humanError(error) {
   const code = error?.code || '';
   const map = {
     'auth/invalid-credential': 'Email or password is incorrect.',
+    'auth/invalid-email': 'Enter a valid email address.',
     'auth/invalid-login-credentials': 'Email or password is incorrect.',
     'auth/email-already-in-use': 'An account already exists with this email.',
     'auth/weak-password': 'Use a stronger password with at least 6 characters.',
@@ -295,6 +304,7 @@ function humanError(error) {
 async function boot() {
   if(appStarted)return;
   appStarted=true;
+  applyRuntimeSettings(readSettingsCache('guest'));
   root.innerHTML=loadingScreen();
   try{
     const env=await initFirebase();
@@ -309,15 +319,27 @@ async function boot() {
   }
 }
 async function handleAuthChange(user) {
+  const previousUser = state.user;
+  if (previousUser && previousUser.uid !== user?.uid) modalRoot.innerHTML = '';
+  authStatusKnown = true;
   stopPosts?.();stopPosts=null;
   stopComments?.();stopComments=null;
   reactionState={saved:new Set(),liked:new Set()};
   feedHasLoaded=false;
   adminCapability=false;
-  currentUserSettings=defaultUserSettings({timeZone:browserTimeZone()});
+  currentUserSettings=readSettingsCache(user?.uid || 'guest');
   applyRuntimeSettings(currentUserSettings);
   setState({user,profile:null,posts:[],notifications:[],unreadCount:0});
-  if(!user){renderAuth('login');return;}
+  if (!user) {
+    if (previousUser) {
+      history.replaceState(null, '', '#/home');
+      lastRenderedRoute = '';
+      scrollByRoute.clear();
+    }
+    renderRoute();
+    return;
+  }
+  guestFeed.leave({ reset: true });
   if(state.mode==='firebase' && user.email && user.emailVerified!==true && !(user.providerData||[]).some(p=>p.providerId==='google.com')){
     renderEmailConfirmation();return;
   }
@@ -331,8 +353,10 @@ async function handleAuthChange(user) {
     setState({profile});
     // Auth + essential profile are sufficient to render. Other account calls
     // are optional and must never leave the app on a perpetual spinner.
-    if(!location.hash||location.hash==='#/')go('home');
-    else renderRoute();
+    if (['sign-in', 'join'].includes(currentRoute())) {
+      history.replaceState(null, '', authReturnPath());
+    }
+    renderRoute();
     stopPosts = subscribePosts(state.mode, posts => {
       if(state.user?.uid!==userId)return;
       feedHasLoaded=true;
@@ -399,6 +423,11 @@ function loadingScreen(text = 'Opening Tefsen Web…') {
   return `<main id="app-main" tabindex="-1" style="min-height:100vh;display:grid;place-items:center;padding:24px"><div style="text-align:center;color:#9fb1c6"><img src="assets/tefsen-logo.png?v=20261012-transparent" alt="Tefsen" style="width:86px;height:86px;object-fit:contain;border-radius:24px;margin-bottom:16px"><div>${escapeHTML(text)}</div></div></main>`;
 }
 
+function authReturnPath() {
+  const [, route, id, extra] = routeParts();
+  return route === 'post' && validPublicEntryId(id) && !extra ? `#/post/${id}` : '#/home';
+}
+
 function renderAuth(mode = 'login') {
   const isRegister = mode === 'register';
   root.innerHTML = `
@@ -415,11 +444,13 @@ function renderAuth(mode = 'login') {
         <div class="auth-card">
           ${state.mode === 'demo' ? `<div class="demo-banner"><span><b>Preview mode:</b> Firebase is not connected yet.</span><a href="#" data-demo-info>Setup</a></div>` : ''}
           <h2>${isRegister ? 'Create your account' : 'Welcome back'}</h2>
-          <p>${isRegister ? 'Create an account to share your ideas with the Tefsen community.' : 'Sign in to read and share public posts.'}</p>
+          <p>${isRegister ? 'Create an account to share your ideas with the Tefsen community.' : 'Sign in to post, reply, and save conversations.'}</p>
           <form class="form-grid" data-auth-form="${isRegister ? 'register' : 'login'}">
             ${isRegister ? `<div class="field"><label for="fullName">Full name</label><input class="input" id="fullName" name="fullName" autocomplete="name" required maxlength="80"></div>` : ''}
-            <div class="field"><label for="email">Email</label><input class="input" id="email" name="email" type="email" autocomplete="email" required></div>
-            <div class="field"><label for="password">Password</label><input class="input" id="password" name="password" type="password" autocomplete="${isRegister ? 'new-password' : 'current-password'}" minlength="6" required></div>
+            ${isRegister
+              ? '<div class="field"><label for="email">Email</label><input class="input" id="email" name="email" type="email" autocomplete="email" required></div>'
+              : '<div class="field"><label for="identifier">Email or username</label><input class="input" id="identifier" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>'}
+            <div class="field"><label for="password">Password</label><input class="input" id="password" name="password" type="password" autocomplete="${isRegister ? 'new-password' : 'current-password'}" ${isRegister ? 'minlength="6"' : ''} required></div>
             <div class="form-error" data-auth-error></div>
             <button class="btn btn-primary btn-block" type="submit">${isRegister ? 'Create account' : 'Sign in'}</button>
           </form>
@@ -428,6 +459,7 @@ function renderAuth(mode = 'login') {
           <button class="btn btn-secondary btn-block" type="button" data-google><span class="google-mark"></span> Continue with Google</button>
           ${state.mode === 'demo' ? `<button class="btn btn-ghost btn-block" style="margin-top:10px" type="button" data-demo-login>${icon('eye',18)} Open complete demo</button>` : ''}
           <div class="auth-switch">${isRegister ? 'Already have an account?' : 'New to Tefsen?'} <button type="button" data-auth-switch="${isRegister ? 'login' : 'register'}">${isRegister ? 'Sign in' : 'Create account'}</button></div>
+          <a class="auth-feed-link" href="${authReturnPath()}">${icon('back', 16)} Back to public browsing</a>
         </div>
       </section>
     </main>`;
@@ -495,10 +527,12 @@ function renderShell(content, options = {}) {
         <div class="content-wrap ${options.wide ? 'wide' : ''}">${content}</div>
       </main>
       <nav class="mobile-bottom social-mobile-nav" aria-label="Mobile navigation">
-        <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="Home" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>Home</span></button>
-        <button type="button" data-action="compose" aria-label="Create post">${icon('edit',22)}<span>Post</span></button>
-        <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="Alerts" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>Alerts</span>${state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : ''}</button>
-        <button class="${route === 'profile' ? 'active' : ''}" type="button" data-route="profile" aria-label="Profile" ${route === 'profile' ? 'aria-current="page"' : ''}>${icon('user',22)}<span>Profile</span></button>
+        <div class="social-dock">
+          <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="Home" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>Home</span></button>
+          <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="Alerts" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>Alerts</span>${state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : ''}</button>
+          <button class="${route === 'profile' ? 'active' : ''}" type="button" data-route="profile" aria-label="Profile" ${route === 'profile' ? 'aria-current="page"' : ''}>${icon('user',22)}<span>Profile</span></button>
+        </div>
+        <button class="social-dock-post" type="button" data-action="compose" aria-label="Create post">${icon('edit',22)}<span>Post</span></button>
       </nav>
     </div>
     ${state.ui.profileMenu ? renderProfileDropdown() : ''}`;
@@ -644,7 +678,7 @@ async function renderHome() {
       : state.posts.length
       ? getFilteredPosts(state.activeFeedTab === 'trending' ? 'trending' : 'recent').map(postCard).join('')
       : `<section class="social-empty"><div>${icon('message',28)}</div><h2>Nothing posted yet</h2><p>Share the first idea, question or useful experience with everyone.</p><button class="social-secondary" type="button" data-action="compose">Write a post</button></section>`;
-  const content = `${demoBanner()}<section class="social-feed-header"><div><small>PUBLIC THOUGHTS. REAL PEOPLE.</small><h1>Everyone has something worth sharing.</h1><p>Thoughts, lessons and experiences — in words.</p></div><button type="button" class="social-write" data-action="compose">${icon('edit',18)}<span>Write a post</span></button></section>
+  const content = `${demoBanner()}${feedIntroMarkup(true)}
     <div class="social-feed-tabs" role="group" aria-label="Feed selection">
       <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">Everyone</button>
       <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">Following</button>
@@ -3321,7 +3355,7 @@ async function renderPostDetail(postId) {
         <div class="post-body">${structuredPostMarkup(post)}<span class="post-subject">${escapeHTML(post.subject || 'General')}</span>${post.title && !(post.content || '').startsWith(post.title) ? `<h1>${escapeHTML(post.title)}</h1>` : ''}<p>${nl2br(post.content || '')}</p>${post.imageUrls?.length ? `<div class="post-image-grid ${post.imageUrls.length > 1 ? 'two' : 'one'}">${post.imageUrls.slice(0,2).map((url,i)=>`<img class="post-image" src="${safeUrl(url)}" alt="Post image ${i+1}">`).join('')}</div>` : (post.imageUrl ? `<img class="post-image" src="${safeUrl(post.imageUrl)}" alt="Post image">` : '')}${post.tags?.length ? `<div class="tag-row">${post.tags.map(t=>`<span class="tag">#${escapeHTML(t)}</span>`).join('')}</div>`:''}</div>
         <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="Like post" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="Comments"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(currentComments.length || post.commentCount)}</span></button><button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?'Saved':'Save'}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>Share</button></footer>
       </article>
-      <section class="panel answer-form"><div class="panel-title"><h3>Write a reply</h3><small>Be clear and respectful</small></div><form data-comment-form="${escapeHTML(post.id)}"><textarea class="textarea" name="content" placeholder="Write a useful answer…" required maxlength="5000"></textarea><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn btn-primary" type="submit">Post reply</button></div></form></section>
+      <section class="panel answer-form"><div class="panel-title"><h3>Write a reply</h3><small>${post.guestPublic === true ? 'Anyone can read your reply.' : 'Be clear and respectful'}</small></div><form data-comment-form="${escapeHTML(post.id)}" data-guest-public="${post.guestPublic === true}"><textarea class="textarea" name="content" aria-label="Your reply" placeholder="Write a useful reply…" required maxlength="1000">${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn btn-primary" type="submit">Post reply</button></div></form></section>
       <div class="answers-head"><h2 style="margin:0">${currentComments.length} ${currentComments.length===1?'Reply':'Replies'}</h2></div>
       <div>${currentComments.length ? currentComments.map(answerCard).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>`;
     renderShell(content);
@@ -3489,13 +3523,8 @@ function settingsToggleMarkup(key, checked, label) {
 }
 
 function settingsThemeMarkup(selected = 'system') {
-  const options = [
-    ['light','Light','Bright white interface'],
-    ['dark','Dark','Low-light interface'],
-    ['system','System','Follow this device']
-  ];
   return `<div class="settings25-theme-options" role="radiogroup" aria-label="Appearance">
-    ${options.map(([value,label,detail]) => `<button class="settings25-theme-choice ${selected === value ? 'active' : ''}" type="button" data-settings-theme="${value}" role="radio" aria-checked="${selected === value}">
+    ${APPEARANCE_OPTIONS.map(([value,label,detail]) => `<button class="settings25-theme-choice ${selected === value ? 'active' : ''}" type="button" data-settings-theme="${value}" role="radio" aria-checked="${selected === value}">
       <span class="settings25-theme-preview ${value}" aria-hidden="true"><i></i><i></i><i></i></span>
       <span><b>${label}</b><small>${detail}</small></span>
     </button>`).join('')}
@@ -3503,19 +3532,36 @@ function settingsThemeMarkup(selected = 'system') {
 }
 
 function quickThemeButtonMarkup() {
-  const selected = currentUserSettings?.theme || 'system';
-  const resolved = document.documentElement.dataset.appearance || (selected === 'light' ? 'light' : 'dark');
-  const next = selected === 'dark' ? 'light' : selected === 'light' ? 'system' : 'dark';
-  const symbol = resolved === 'light' ? '☀' : '☾';
-  return `<button class="icon-button theme-quick-button" type="button" data-theme-cycle data-theme-next="${next}" aria-label="Appearance: ${escapeHTML(selected)}. Change appearance" title="Appearance: ${escapeHTML(selected)}"><span aria-hidden="true">${symbol}</span></button>`;
+  return `<button class="icon-button theme-quick-button" type="button" data-open-appearance aria-label="Appearance">${icon('palette', 22)}</button>`;
+}
+
+function openAppearance() {
+  const selected = currentUserSettings.theme;
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal appearance-dialog">
+    <header class="modal-head"><h2>Appearance</h2><button class="close-btn" data-close-modal>${icon('close', 20)}</button></header>
+    <div class="modal-body"><fieldset class="appearance-options"><legend class="sr-only">Choose a theme</legend>
+      ${APPEARANCE_OPTIONS.map(([value, label, detail]) => `<label class="appearance-option">
+        <input type="radio" name="appearance" value="${value}" data-appearance-option ${selected === value ? 'checked autofocus' : ''}>
+        <span class="appearance-swatch" data-swatch="${value}" aria-hidden="true"></span>
+        <span><strong>${label}</strong><small>${detail}</small></span>
+      </label>`).join('')}
+    </fieldset></div>
+  </section></div>`;
 }
 
 async function persistCurrentSettings(patch = {}) {
+  const userId = state.user.uid;
   const next = normalizeUserSettings(
     { ...currentUserSettings, ...patch },
     { timeZone: browserTimeZone() }
   );
-  const saved = await saveUserSettings(state.mode, state.user.uid, next);
+  if (isDevicePalette(patch.theme)) {
+    currentUserSettings = writeSettingsCache(userId, next);
+    applyRuntimeSettings(currentUserSettings);
+    return { ...currentUserSettings, __localOnly: true };
+  }
+  const saved = await saveUserSettings(state.mode, userId, next);
+  if (state.user?.uid !== userId) return saved;
   const localOnly = saved?.__localOnly === true;
   currentUserSettings = normalizeUserSettings(saved, { timeZone: browserTimeZone() });
   applyRuntimeSettings(currentUserSettings);
@@ -3586,10 +3632,10 @@ function renderSettings() {
         <div class="settings25-row"><div class="settings25-row-copy"><b>Reduced motion</b><p>Minimize nonessential animations and transitions across Tefsen Web.</p></div>${settingsToggleMarkup('reducedMotion',s.reducedMotion,'Reduced motion')}</div>
       </article>
       <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>Appearance & language</h2><p>Choose Light, Dark, or follow your device. Your choice is saved to this Tefsen account.</p></div></div>
+        <div class="settings25-card-head"><div><h2>Appearance & language</h2><p>Choose a theme or follow your device’s setting.</p></div></div>
         ${settingsThemeMarkup(s.theme)}
         <div class="settings25-identity settings25-language-fact">
-          <div class="settings25-fact"><small>Current appearance</small><strong>${escapeHTML(s.theme === 'light' ? 'Light' : s.theme === 'dark' ? 'Dark' : 'System')}</strong></div>
+          <div class="settings25-fact"><small>Current appearance</small><strong>${escapeHTML(appearanceLabel(s.theme))}</strong></div>
           <div class="settings25-fact"><small>Interface language</small><strong>English</strong></div>
         </div>
       </article>
@@ -3901,8 +3947,18 @@ async function renderSearch(term = '') {
   }
 }
 function renderRoute() {
-  if (!state.user) return;
+  if (!authStatusKnown) return;
   const [route, param, param2] = routeParts();
+  if (!state.user) {
+    if (!route || route === 'home' || route === 'post') {
+      guestFeed.show(route === 'post' ? (param2 === undefined ? param || '' : '') : null);
+    } else {
+      guestFeed.leave();
+      renderAuth(route === 'join' ? 'register' : 'login');
+    }
+    return;
+  }
+  if (!state.profile) return;
   if(route!=='search')activeSearchGeneration++;
   state.ui.profileMenu = false;
   document.documentElement.classList.remove('profile-menu-open');
@@ -4017,10 +4073,11 @@ function openComposer() {
     <div class="modal-body"><div class="social-compose-author">${avatar(state.profile,'sm')}<div><b>${escapeHTML(state.profile?.fullName||'Tefsen User')}</b><small>Sharing with everyone</small></div></div>
     <form class="form-grid" data-compose-form><label class="sr-only" for="social-compose-text">Your public post</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required placeholder="An idea, a lesson, or news worth sharing…">${escapeHTML(draft)}</textarea>
     <div class="social-compose-meta"><span>Only text. ${limits.maxChars} characters max.</span><span data-compose-count>${[...draft].length}/${limits.maxChars}</span></div>
-    <div class="social-compose-draft"><small>Saved privately on this browser for your current account.</small><button type="button" data-compose-clear>Clear draft</button></div>
+    <div class="social-compose-draft" data-compose-draft-controls><small>Saved privately on this browser for your current account.</small><button type="button" data-compose-clear>Clear draft</button></div>
     <p class="social-compose-rule">Keep it respectful. Add a source link when sharing news.</p>
+    <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">Publish to the public feed?</h3><p data-compose-preview-text></p><small>Anyone can read your post, display name, and username. Flagged posts stay private during review.</small></section>
     <div class="form-error" data-compose-error role="status"></div>
-    <div class="social-compose-submit"><span>${Number.isFinite(limits.dailyPosts)?`${limits.dailyPosts} text posts per day`:'Administrator posting'} · Backend rules apply</span><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>Post</button></div>
+    <div class="social-compose-submit"><button class="btn btn-ghost" type="button" data-compose-edit hidden>Keep editing</button><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>Review post</button></div>
     </form></div></section></div>`;
   modalRoot.querySelector('[data-compose-form] textarea')?.focus();
 }
@@ -4029,11 +4086,14 @@ function openReportModal(postId) {
   modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true"><header class="modal-head"><h2>Report content</h2><button class="close-btn" data-close-modal>${icon('close',19)}</button></header><div class="modal-body"><form class="form-grid" data-report-form="${escapeHTML(postId)}"><div class="community-banner"><b>Reports are private.</b> They go to authorized Tefsen moderation review and are not shown to the post author or Community.</div><div class="field"><label>Reason</label><select class="select" name="reason" required><option value="">Choose a reason</option>${options}</select></div><div class="field"><label>Details (optional)</label><textarea class="textarea" name="details" maxlength="1000" placeholder="Add only information needed to explain the concern."></textarea></div><button class="btn btn-danger" type="submit">Submit private report</button></form></div></section></div>`;
 }
 
+function ownsPost(post, userId) {
+  if (post.firebaseUid === userId) return true;
+  const owner = post.authorId || post.userId || post.uid || post.ownerId || post.authorUid || post.creatorId;
+  return Boolean(owner) && [userId, state.profile?.localUserId, state.profile?.appUserId].includes(owner);
+}
+
 function canDeletePost(post) {
-  if (!post || !state.user?.uid) return false;
-  const ownerId = String(post.authorId || post.userId || post.uid || post.ownerId || post.authorUid || post.creatorId || '');
-  const ownPost = Boolean(ownerId) && ownerId === String(state.user.uid);
-  return ownPost || adminCapability === true;
+  return Boolean(post && state.user?.uid && (ownsPost(post, state.user.uid) || adminCapability));
 }
 
 async function openPostMenu(postId) {
@@ -4126,39 +4186,23 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  if (event.target.closest('[data-open-appearance]')) { openAppearance(); return; }
   const settingsTabEl = event.target.closest('[data-settings-tab]');
   if (settingsTabEl) { settingsTab = settingsTabEl.dataset.settingsTab || 'overview'; renderSettings(); return; }
 
   const themeChoice = event.target.closest('[data-settings-theme]');
   if (themeChoice) {
     const theme = themeChoice.dataset.settingsTheme;
-    if (!['light','dark','system'].includes(theme)) return;
+    if (!APPEARANCE_OPTIONS.some(([value]) => value === theme)) return;
     themeChoice.disabled = true;
     try {
       const saved = await persistCurrentSettings({ theme });
       toast(saved.__localOnly
-        ? `${theme === 'light' ? 'Light' : theme === 'dark' ? 'Dark' : 'System'} appearance is active on this device. Cloud sync will resume after the settings rules update.`
-        : `${theme === 'light' ? 'Light' : theme === 'dark' ? 'Dark' : 'System'} appearance saved.`, 'success');
+        ? `${appearanceLabel(theme)} is active on this device.`
+        : `${appearanceLabel(theme)} appearance saved.`, 'success');
       renderSettings();
     } catch (error) {
       themeChoice.disabled = false;
-      toast(humanError(error), 'error');
-    }
-    return;
-  }
-
-  const themeCycle = event.target.closest('[data-theme-cycle]');
-  if (themeCycle) {
-    const theme = themeCycle.dataset.themeNext || 'light';
-    themeCycle.disabled = true;
-    try {
-      const saved = await persistCurrentSettings({ theme });
-      toast(saved.__localOnly
-        ? `Appearance changed to ${theme === 'light' ? 'Light' : theme === 'dark' ? 'Dark' : 'System'} on this device.`
-        : `Appearance changed to ${theme === 'light' ? 'Light' : theme === 'dark' ? 'Dark' : 'System'}.`, 'success');
-      renderRoute();
-    } catch (error) {
-      themeCycle.disabled = false;
       toast(humanError(error), 'error');
     }
     return;
@@ -4239,7 +4283,16 @@ async function handleClick(event) {
     return;
   }
   const switchEl = event.target.closest('[data-auth-switch]');
-  if (switchEl) { renderAuth(switchEl.dataset.authSwitch); return; }
+  if (switchEl) {
+    const mode = switchEl.dataset.authSwitch;
+    if (['sign-in', 'join'].includes(currentRoute())) {
+      const returnPath = authReturnPath();
+      go(`${mode === 'register' ? 'join' : 'sign-in'}${returnPath.startsWith('#/post/') ? returnPath.slice(1) : ''}`);
+    } else {
+      renderAuth(mode);
+    }
+    return;
+  }
   if (event.target.closest('[data-google]')) { await withButton(event.target.closest('[data-google]'), () => signInGoogle(state.mode).catch(e=>toast(humanError(e),'error'))); return; }
   if (event.target.closest('[data-demo-login]')) { await signIn(state.mode,'demo@tefsen.com','demo123'); return; }
   if (event.target.closest('[data-demo-info]')) { event.preventDefault(); openDemoInfo(); return; }
@@ -4266,6 +4319,11 @@ async function handleClick(event) {
     return;
   }
   if (event.target.closest('[data-action="compose"]')) { openComposer(); return; }
+  const editPreview = event.target.closest('[data-compose-edit]');
+  if (editPreview) {
+    if (!editPreview.form.dataset.submitting) showComposePreview(editPreview.form, '');
+    return;
+  }
   if (event.target.closest('[data-compose-clear]')) {
     if (state.user?.uid) clearDraft(localStorage,state.user.uid);
     const textarea=modalRoot.querySelector('[data-compose-form] textarea');
@@ -4422,41 +4480,66 @@ async function handleAuthForm(form) {
           catch(e){toast('Account created. Use Resend verification email if the first email did not arrive.','error');}
         }
       }
-      else await signIn(state.mode, fd.get('email').trim(), fd.get('password'));
+      else await signIn(state.mode, fd.get('identifier').trim(), fd.get('password'));
     } catch (error) { errorEl.textContent = humanError(error); }
   });
 }
 
 async function handleForgot() {
-  const email = document.querySelector('[data-auth-form] input[name="email"]')?.value?.trim();
-  if (!email) { toast('Enter your email first.', 'error'); return; }
-  try { await resetPassword(state.mode,email); toast(state.mode==='demo'?'Preview: password reset is ready when Firebase is connected.':'Password reset email sent.','success'); }
+  const identifier = document.querySelector('[data-auth-form] input[name="identifier"]')?.value?.trim();
+  if (!identifier) { toast('Enter your email or username first.', 'error'); return; }
+  try { await resetPassword(state.mode,identifier); toast(state.mode==='demo'?'Preview: password reset is ready when Firebase is connected.':'If an account matches, check its email for a reset link.','success'); }
   catch(e){ toast(humanError(e),'error'); }
 }
 
 async function handleCompose(form) {
-  if (form.dataset.submitting==='true') return;
+  if (!state.user || form.dataset.submitting==='true') return;
   const errorEl=form.querySelector('[data-compose-error]'), submit=form.querySelector('button[type="submit"]');
   const policy=getWebPostingPolicy(state.profile||{},{admin:adminCapability});
   const limits=postLimits({subscribed:policy.subscribed,admin:policy.admin});
   const validation=validateTextPost(new FormData(form).get('content'),limits);
   errorEl.textContent='';
   if(!validation.valid){ errorEl.textContent=validation.message; return; }
+  if (form.dataset.confirming !== 'true') {
+    showComposePreview(form, validation.content);
+    return;
+  }
+  const { user, mode, profile } = state;
+  const postId = draftSubmissionId(localStorage, user.uid, validation.content, undefined, form.submissionAttempt);
+  form.submissionAttempt = { text: validation.content, id: postId };
   form.dataset.submitting='true';
   await withButton(submit, async()=>{
     try {
-      const post=await createPost(state.mode,state.user,state.profile,{
-        title:validation.content.slice(0,100),content:validation.content,subject:'General',tags:[],imageFiles:[]
-      },{admin:adminCapability});
-      clearDraft(localStorage,state.user.uid);
-      modalRoot.innerHTML='';
-      toast(String(post.status||'').toLowerCase()==='pending'?'Submitted for review':'Post submitted','success');
-      if(state.mode==='demo')state.posts=[post,...state.posts];
-      go('home');
+      const post = mode === 'demo'
+        ? await createPost(mode, user, profile, { title: validation.content.slice(0, 100), content: validation.content }, { admin: adminCapability })
+        : await publishCommunityPost(user.uid, postId, validation.content);
+      const result = mode === 'demo' ? 'approved' : post?.moderationStatus;
+      if (!['approved', 'pending'].includes(result)) throw new Error('The post could not be published. Your draft is still available.');
+      finishDraftSubmission(localStorage, user.uid, postId);
+      if (state.user?.uid !== user.uid) return;
+      if (mode === 'demo') state.posts = [post, ...state.posts];
+      if (form.isConnected) modalRoot.innerHTML = '';
+      toast(result === 'pending' ? 'Submitted for review. It stays private while under review.' : 'Post published.', 'success');
+      if (currentRoute() === 'home') renderRoute();
+      else go('home');
     } catch(error) {
       errorEl.textContent=humanError(error);
     } finally { delete form.dataset.submitting; }
   });
+}
+
+function showComposePreview(form, text) {
+  const showingPreview = Boolean(text);
+  form.dataset.confirming = String(showingPreview);
+  const field = form.elements.namedItem('content');
+  field.hidden = showingPreview;
+  form.querySelector('[data-compose-draft-controls]').hidden = showingPreview;
+  form.querySelector('[data-compose-edit]').hidden = !showingPreview;
+  const preview = form.querySelector('[data-compose-preview]');
+  preview.hidden = !showingPreview;
+  preview.querySelector('[data-compose-preview-text]').textContent = text;
+  form.querySelector('button[type="submit"]').textContent = showingPreview ? 'Publish post' : 'Review post';
+  (showingPreview ? preview.querySelector('h3') : field).focus();
 }
 function syncLikeButtons(postId, active, count, pending = false) {
   document.querySelectorAll('[data-like]').forEach((button) => {
@@ -4853,7 +4936,9 @@ async function handlePostAcceptanceTaskAdd(form) {
 }
 
 async function handleDeletePost(postId, button) {
+  const userId = state.user?.uid;
   const post = state.posts.find(item => item.id === postId) || await getPost(state.mode, postId).catch(() => null);
+  if (!userId || state.user?.uid !== userId) return;
   if (!canDeletePost(post)) {
     modalRoot.innerHTML = '';
     toast('You can delete only your own posts.', 'error');
@@ -4861,7 +4946,8 @@ async function handleDeletePost(postId, button) {
   }
   await withButton(button, async () => {
     try {
-      await deletePost(state.mode, state.user.uid, postId);
+      await deletePost(state.mode, userId, postId, { admin: adminCapability && !ownsPost(post, userId) });
+      if (state.user?.uid !== userId) return;
       state.posts = state.posts.filter(item => item.id !== postId);
       reactionState.saved.delete(postId);
       reactionState.liked.delete(postId);
@@ -4876,9 +4962,37 @@ async function handleDeletePost(postId, button) {
   });
 }
 async function handleComment(form) {
-  const text=String(new FormData(form).get('content')||'').trim(); if(!text)return;
-  const submit=form.querySelector('button[type="submit"]');
-  await withButton(submit,async()=>{ try { const item=await addComment(state.mode,state.user,state.profile,form.dataset.commentForm,text); if(state.mode==='demo'){currentComments=[...currentComments,item]; renderPostDetail(form.dataset.commentForm);} form.reset(); toast('Answer published','success'); } catch(e){toast(humanError(e),'error');} });
+  const { user, mode, profile } = state;
+  const postId = form.dataset.commentForm;
+  const field = form.elements.namedItem('content');
+  const text = field.value.trim();
+  if (!user || !text) return;
+  if (text.length > 1000) { toast('Keep your reply to 1,000 characters.', 'error'); return; }
+  const key = `${user.uid}:${postId}`;
+  if (replyRequests.has(key)) return;
+  replyRequests.add(key);
+  const commentId = draftSubmissionId(localStorage, user.uid, text, postId, form.submissionAttempt);
+  form.submissionAttempt = { text, id: commentId };
+  field.readOnly = true;
+  try {
+    await withButton(form.querySelector('button[type="submit"]'), async () => {
+      const result = await addComment(mode, user, profile, postId, text, { commentId, guestPublic: form.dataset.guestPublic === 'true' });
+      if (result?.status !== 'published') throw new Error('Your reply wasn’t published. You can edit your draft and try again.');
+      finishDraftSubmission(localStorage, user.uid, commentId, postId);
+      if (state.user?.uid !== user.uid) return;
+      if (currentRoute() === 'post' && routeParts()[1] === postId) {
+        const currentField = root.querySelector('[data-comment-form] textarea[name="content"]');
+        if (currentField?.value.trim() === text) currentField.value = '';
+        if (mode === 'demo') renderPostDetail(postId);
+      }
+      toast('Reply published.', 'success');
+    });
+  } catch (error) {
+    if (state.user?.uid === user.uid) toast(humanError(error), 'error');
+  } finally {
+    field.readOnly = false;
+    replyRequests.delete(key);
+  }
 }
 function updatePublicProfileValidation(form) {
   const fd = new FormData(form);
@@ -5375,6 +5489,29 @@ function handleInput(event) {
   preview.classList.remove('hidden');
 }
 
+async function handleAppearanceChange(event) {
+  const input = event.target.closest('[data-appearance-option]');
+  if (!input?.checked || !APPEARANCE_OPTIONS.some(([value]) => value === input.value)) return;
+  if (!state.user) {
+    currentUserSettings = writeSettingsCache('guest', { ...currentUserSettings, theme: input.value });
+    applyRuntimeSettings(currentUserSettings);
+    return;
+  }
+  const fieldset = input.closest('fieldset');
+  fieldset.disabled = true;
+  try {
+    await persistCurrentSettings({ theme: input.value });
+    if (currentRoute() === 'settings') renderSettings();
+  } catch (error) {
+    const selected = [...fieldset.querySelectorAll('input')].find(option => option.value === currentUserSettings.theme);
+    if (selected) selected.checked = true;
+    toast(humanError(error), 'error');
+  } finally {
+    fieldset.disabled = false;
+    if (input.isConnected && currentDialog()?.contains(input)) input.focus({ preventScroll: true });
+  }
+}
+
 document.addEventListener('error', event => {
   const img = event.target;
   if (img instanceof HTMLImageElement && img.closest('.avatar, .top-avatar')) {
@@ -5398,7 +5535,17 @@ function protectDisplayedAvatarMedia(event) {
   event.preventDefault();
 }
 
-window.addEventListener('hashchange', renderRoute);
+window.addEventListener('hashchange', () => {
+  if (!state.user && currentDialog()) modalRoot.innerHTML = '';
+  renderRoute();
+});
+skipLink?.addEventListener('click', event => {
+  const main = document.getElementById('app-main');
+  if (!main) return;
+  event.preventDefault();
+  main.focus();
+  main.scrollIntoView();
+});
 // Capture phase makes the top-right avatar reliable on mobile even when the
 // search/header layers overlap or the image itself receives the tap.
 document.addEventListener('click', handleProfileMenuCapture, true);
@@ -5407,7 +5554,13 @@ document.addEventListener('dragstart', protectDisplayedAvatarMedia, true);
 document.addEventListener('click', handleClick);
 document.addEventListener('submit', handleSubmit);
 document.addEventListener('change', handleInput);
+document.addEventListener('change', handleAppearanceChange);
 document.addEventListener('input', event => {
+  if (event.target.matches('[data-comment-form] textarea[name="content"]') && state.user?.uid) {
+    const { form, value } = event.target;
+    saveDraft(localStorage, state.user.uid, value, form.dataset.commentForm);
+    return;
+  }
   if(event.target.matches('[data-compose-form] textarea[name="content"]')) {
     const field=event.target;
     if(state.user?.uid)saveDraft(localStorage,state.user.uid,field.value);

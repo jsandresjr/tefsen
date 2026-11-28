@@ -1,13 +1,13 @@
 /* Tefsen text-first 2026.10: presentation layer only; Firebase and account controls remain unchanged. */
 html.tefsen-v2 .tefsen-text-social {
-  --social-bg:#070707;
-  --social-surface:#111111;
-  --social-raised:#242424;
-  --social-border:#303030;
-  --social-text:#f6f6f6;
-  --social-muted:#a4a4a4;
-  --social-inverse:#070707;
-  --social-accent:#fff;
+  --social-bg:var(--tefsen-bg);
+  --social-surface:var(--tefsen-surface);
+  --social-raised:var(--tefsen-raised);
+  --social-border:var(--tefsen-border);
+  --social-text:var(--tefsen-text);
+  --social-muted:var(--tefsen-muted);
+  --social-inverse:var(--tefsen-on-accent);
+  --social-accent:var(--tefsen-accent);
   --top:78px;
   --left:240px;
   --right:0px;
@@ -16,18 +16,7 @@ html.tefsen-v2 .tefsen-text-social {
   color:var(--social-text)!important;
   font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
 }
-html.tefsen-v2[data-appearance="light"] .tefsen-text-social{
-  --social-bg:#ffffff;
-  --social-surface:#f7f7f7;
-  --social-raised:#eeeeee;
-  --social-border:#e4e4e4;
-  --social-text:#111111;
-  --social-muted:#696969;
-  --social-inverse:#ffffff;
-  --social-accent:#171717;
-}
-html.tefsen-v2 body:has(.tefsen-text-social){background:#070707!important;color:#f6f6f6!important}
-html.tefsen-v2[data-appearance="light"] body:has(.tefsen-text-social){background:#fff!important;color:#111!important}
+html.tefsen-v2 body:has(.tefsen-text-social){background:var(--tefsen-bg)!important;color:var(--tefsen-text)!important}
 html.tefsen-v2 .tefsen-text-social button,
 html.tefsen-v2 .tefsen-text-social input,
 html.tefsen-v2 .tefsen-text-social textarea{font-family:inherit}
@@ -46,7 +35,7 @@ html.tefsen-v2 .tefsen-text-social .topbar-brand{
   gap:13px;padding:0 26px;font-size:23px;font-weight:780;letter-spacing:-.04em;
 }
 html.tefsen-v2 .tefsen-text-social .topbar-brand span{color:var(--social-text)!important;background:none!important;-webkit-text-fill-color:currentColor!important}
-html.tefsen-v2 .tefsen-text-social .topbar-brand img{width:34px;height:34px;border-radius:10px;object-fit:cover}
+html.tefsen-v2 .tefsen-text-social .topbar-brand img{width:34px;height:34px;object-fit:contain}
 html.tefsen-v2 .tefsen-text-social .topbar-center{padding:0 28px!important}
 html.tefsen-v2 .tefsen-text-social .global-search{max-width:660px}
 html.tefsen-v2 .tefsen-text-social .global-search input{
@@ -78,7 +67,7 @@ html.tefsen-v2 .tefsen-text-social .nav-item.active{
 }
 html.tefsen-v2 .tefsen-text-social .social-sidebar-compose,
 html.tefsen-v2 .tefsen-text-social .social-write{
-  border:1px solid var(--social-text);color:var(--social-inverse);background:var(--social-text);
+  border:1px solid var(--social-accent);color:var(--social-inverse);background:var(--social-accent);
   display:inline-flex;align-items:center;justify-content:center;gap:10px;
   font-weight:720;cursor:pointer;border-radius:99px;min-height:46px;padding:0 22px;
 }
@@ -97,9 +86,9 @@ html.tefsen-v2 .tefsen-text-social .social-feed-header small{font-size:10px;font
 html.tefsen-v2 .tefsen-text-social .social-feed-header h1{font-size:clamp(26px,3.3vw,38px);line-height:1.14;letter-spacing:-.045em;margin:10px 0 12px;font-weight:760;color:var(--social-text)}
 html.tefsen-v2 .tefsen-text-social .social-feed-header p{margin:0;color:var(--social-muted);font-size:14px}
 html.tefsen-v2 .tefsen-text-social .social-write{white-space:nowrap;min-height:44px}
-html.tefsen-v2 .tefsen-text-social .social-feed-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:0 0 12px}
-html.tefsen-v2 .tefsen-text-social .social-feed-tabs button{min-height:48px;border:1px solid var(--social-border);border-radius:13px;background:transparent;color:var(--social-muted);text-align:left;padding:0 20px;cursor:pointer}
-html.tefsen-v2 .tefsen-text-social .social-feed-tabs button.active{background:var(--social-raised);color:var(--social-text);border-color:var(--social-raised)}
+html.tefsen-v2 .tefsen-text-social .social-feed-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:999px;background:var(--social-raised);margin:0 0 12px}
+html.tefsen-v2 .tefsen-text-social .social-feed-tabs button{min-height:44px;border:0;border-radius:999px;background:transparent;color:var(--social-muted);padding:0 16px;cursor:pointer}
+html.tefsen-v2 .tefsen-text-social .social-feed-tabs button.active{background:var(--social-surface);color:var(--social-text)}
 html.tefsen-v2 .tefsen-text-social .social-feed-list{display:grid;gap:0}
 html.tefsen-v2 .tefsen-text-social .social-post-card{
   background:transparent!important;border:0!important;border-bottom:1px solid var(--social-border)!important;
@@ -158,20 +147,20 @@ html.tefsen-v2 .tefsen-text-social .social-plus-card span:nth-child(2){display:g
 html.tefsen-v2 .tefsen-text-social .social-plus-card small{font-size:13px;color:var(--social-muted)}
 html.tefsen-v2 .tefsen-text-social .social-profile-tabs{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--social-border);padding:12px 8px;color:var(--social-text);font-weight:700}
 html.tefsen-v2 .tefsen-text-social .social-profile-tabs button{border:0;background:transparent;color:var(--social-muted);cursor:pointer}
-html.tefsen-v2 .social-compose-modal{background:#101010!important;color:#f7f7f7!important;border:1px solid #303030!important;max-width:610px!important}
-html.tefsen-v2 .social-compose-modal .modal-head{background:#101010!important;color:#fff!important;border-bottom:1px solid #303030!important}
+html.tefsen-v2 .social-compose-modal{background:var(--tefsen-surface)!important;color:var(--tefsen-text)!important;border:1px solid var(--tefsen-border)!important;max-width:610px!important}
+html.tefsen-v2 .social-compose-modal .modal-head{background:var(--tefsen-surface)!important;color:var(--tefsen-text)!important;border-bottom:1px solid var(--tefsen-border)!important}
 html.tefsen-v2 .social-compose-modal .modal-body{padding:22px!important}
 html.tefsen-v2 .social-compose-modal .social-compose-author{display:flex;align-items:center;gap:12px;margin-bottom:20px}
 html.tefsen-v2 .social-compose-modal .social-compose-author .avatar{width:46px;height:46px;border-radius:50%}
 html.tefsen-v2 .social-compose-modal .social-compose-author b{font-size:15px;display:block}
-html.tefsen-v2 .social-compose-modal .social-compose-author small{display:block;color:#aaa;margin-top:4px}
-html.tefsen-v2 .social-compose-modal .social-compose-text{min-height:230px!important;resize:vertical;padding:20px!important;border:1px solid #666!important;border-radius:20px!important;background:#141414!important;color:#fff!important;font-size:16px;line-height:1.7}
-html.tefsen-v2 .social-compose-modal .social-compose-text::placeholder{color:#999}
-html.tefsen-v2 .social-compose-modal .social-compose-meta{display:flex;justify-content:space-between;color:#aaa;font-size:12px;gap:12px}
-html.tefsen-v2 .social-compose-modal .social-compose-rule{color:#aaa;font-size:13px;line-height:1.6;margin:18px 0}
+html.tefsen-v2 .social-compose-modal .social-compose-author small{display:block;color:var(--tefsen-muted);margin-top:4px}
+html.tefsen-v2 .social-compose-modal .social-compose-text{min-height:230px!important;resize:vertical;padding:20px!important;border:1px solid var(--tefsen-border)!important;border-radius:20px!important;background:var(--tefsen-bg)!important;color:var(--tefsen-text)!important;font-size:16px;line-height:1.7}
+html.tefsen-v2 .social-compose-modal .social-compose-text::placeholder{color:var(--tefsen-muted)}
+html.tefsen-v2 .social-compose-modal .social-compose-meta{display:flex;justify-content:space-between;color:var(--tefsen-muted);font-size:12px;gap:12px}
+html.tefsen-v2 .social-compose-modal .social-compose-rule{color:var(--tefsen-muted);font-size:13px;line-height:1.6;margin:18px 0}
 html.tefsen-v2 .social-compose-modal .social-compose-submit{display:flex;justify-content:space-between;align-items:center;gap:14px}
-html.tefsen-v2 .social-compose-modal .social-compose-submit>span{font-size:12px;color:#aaa}
-html.tefsen-v2 .social-compose-modal .btn-primary{background:#fff!important;color:#111!important;border-color:#fff!important;border-radius:99px!important;padding:11px 25px!important;box-shadow:none!important}
+html.tefsen-v2 .social-compose-modal .social-compose-submit>span{font-size:12px;color:var(--tefsen-muted)}
+html.tefsen-v2 .social-compose-modal .btn-primary{background:var(--tefsen-accent)!important;color:var(--tefsen-on-accent)!important;border-color:var(--tefsen-accent)!important;border-radius:99px!important;padding:11px 25px!important;box-shadow:none!important}
 html.tefsen-v2 .tefsen-text-social .mobile-bottom{display:none}
 @media(max-width:900px){
   html.tefsen-v2 .tefsen-text-social{--left:0px;--top:72px}
@@ -186,13 +175,15 @@ html.tefsen-v2 .tefsen-text-social .mobile-bottom{display:none}
   html.tefsen-v2 .tefsen-text-social .content-wrap,
   html.tefsen-v2 .tefsen-text-social .content-wrap.wide{max-width:720px!important;padding:0 17px 100px!important}
   html.tefsen-v2 .tefsen-text-social .mobile-bottom{
-    display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;
-    position:fixed!important;bottom:0!important;left:0!important;right:0!important;height:calc(70px + env(safe-area-inset-bottom))!important;
-    padding:7px 10px calc(7px + env(safe-area-inset-bottom))!important;z-index:50!important;
-    background:var(--social-bg)!important;border-top:1px solid var(--social-border)!important;box-shadow:none!important;
+    display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:8px;
+    position:fixed!important;bottom:calc(8px + env(safe-area-inset-bottom))!important;
+    left:50%!important;right:auto!important;translate:-50% 0;width:min(480px,calc(100% - 24px))!important;height:auto!important;
+    padding:0!important;z-index:50!important;background:none!important;border:0!important;box-shadow:none!important;
   }
-  html.tefsen-v2 .tefsen-text-social .mobile-bottom button{position:relative;min-width:0;border:0!important;background:transparent!important;color:var(--social-muted)!important;border-radius:12px!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:5px!important;cursor:pointer}
-  html.tefsen-v2 .tefsen-text-social .mobile-bottom button.active{color:var(--social-text)!important}
+  html.tefsen-v2 .tefsen-text-social .social-dock{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:4px;background:var(--social-surface);border:1px solid var(--social-border);border-radius:999px;box-shadow:0 4px 20px #0003}
+  html.tefsen-v2 .tefsen-text-social .mobile-bottom button{position:relative;min-width:0;min-height:48px;border:0!important;background:transparent!important;color:var(--social-muted)!important;border-radius:999px!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:5px!important;cursor:pointer}
+  html.tefsen-v2 .tefsen-text-social .mobile-bottom button.active{color:var(--tefsen-on-container)!important;background:var(--tefsen-container)!important}
+  html.tefsen-v2 .tefsen-text-social .mobile-bottom .social-dock-post{width:65px;background:var(--social-accent)!important;color:var(--social-inverse)!important;box-shadow:0 4px 20px #0003}
   html.tefsen-v2 .tefsen-text-social .mobile-bottom button span{font-size:11px;font-weight:600}
   html.tefsen-v2 .tefsen-text-social .mobile-bottom button small{position:absolute;top:0;right:20%;border-radius:99px;background:#f3acaf;color:#1a1010;font-size:10px;padding:0 5px}
   html.tefsen-v2 .tefsen-text-social .social-feed-header{padding:25px 5px 23px}
@@ -205,8 +196,6 @@ html.tefsen-v2 .tefsen-text-social .mobile-bottom{display:none}
   html.tefsen-v2 .tefsen-text-social .social-feed-header small{font-size:9px}
   html.tefsen-v2 .tefsen-text-social .social-feed-header h1{font-size:24px}
   html.tefsen-v2 .tefsen-text-social .social-feed-header p{font-size:12px}
-  html.tefsen-v2 .tefsen-text-social .social-feed-tabs{gap:8px}
-  html.tefsen-v2 .tefsen-text-social .social-feed-tabs button{min-height:43px;padding:0 16px}
   html.tefsen-v2 .tefsen-text-social .social-post-card .post-body p{font-size:14px!important}
   html.tefsen-v2 .tefsen-text-social .social-section-heading h1{font-size:24px}
   html.tefsen-v2 .tefsen-text-social .social-empty{padding:60px 15px}
@@ -233,21 +222,21 @@ html.tefsen-v2 .tefsen-text-social .social-plan p{color:var(--social-muted);font
 html.tefsen-v2 .tefsen-text-social .social-plan-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:23px 0}
 html.tefsen-v2 .tefsen-text-social .social-plan-metrics span{background:var(--social-bg);border:1px solid var(--social-border);border-radius:14px;padding:18px;display:grid;gap:6px;font-size:13px;color:var(--social-muted)}
 html.tefsen-v2 .tefsen-text-social .social-plan-metrics strong{font-size:25px;color:var(--social-text)}
-html.tefsen-v2 .tefsen-text-social .social-plan-action{display:inline-flex;align-items:center;justify-content:center;background:var(--social-text);color:var(--social-inverse);border-radius:999px;min-height:44px;padding:0 22px;font-weight:700;margin:15px 0;text-decoration:none}
+html.tefsen-v2 .tefsen-text-social .social-plan-action{display:inline-flex;align-items:center;justify-content:center;background:var(--social-accent);color:var(--social-inverse);border-radius:999px;min-height:44px;padding:0 22px;font-weight:700;margin:15px 0;text-decoration:none}
 html.tefsen-v2 .tefsen-text-social .social-plan>small{display:block;color:var(--social-muted);font-size:11px;margin-top:10px}
-/* Login visual parity. Auth operations are intentionally unchanged. */
-html.tefsen-v2 .auth-page{color:#f6f6f6;background:#080808!important}
-html.tefsen-v2 .auth-page .auth-art{background:#080808!important;border-right:1px solid #252525!important}
-html.tefsen-v2 .auth-page .auth-panel{background:#080808!important;border-left:1px solid #252525!important}
-html.tefsen-v2 .auth-page .auth-card{background:#141414!important;border:1px solid #303030!important;box-shadow:none!important;color:#f6f6f6!important}
+html.tefsen-v2 .auth-page{color:var(--tefsen-text);background:var(--tefsen-bg)!important}
+html.tefsen-v2 .auth-page .auth-art{background:var(--tefsen-bg)!important;border-right:1px solid var(--tefsen-border)!important}
+html.tefsen-v2 .auth-page .auth-panel{background:var(--tefsen-bg)!important;border-left:1px solid var(--tefsen-border)!important}
+html.tefsen-v2 .auth-page .auth-card{background:var(--tefsen-surface)!important;border:1px solid var(--tefsen-border)!important;box-shadow:none!important;color:var(--tefsen-text)!important}
 html.tefsen-v2 .auth-page .auth-message h1,
 html.tefsen-v2 .auth-page .auth-message h1 span,
-html.tefsen-v2 .auth-page .auth-brand span{background:none!important;color:#f6f6f6!important;-webkit-text-fill-color:#f6f6f6!important}
-html.tefsen-v2 .auth-page .auth-message p{color:#a6a6a6!important}
-html.tefsen-v2 .auth-page .auth-proof span{background:#1a1a1a!important;border:1px solid #333!important;color:#dedede!important}
-html.tefsen-v2 .auth-page .btn-primary{background:#fff!important;color:#111!important;border:1px solid #fff!important}
-html.tefsen-v2 .auth-page .auth-card input{background:#080808!important;color:#fff!important;border:1px solid #3a3a3a!important}
-html.tefsen-v2 .auth-page .auth-card label{color:#dedede!important}
+html.tefsen-v2 .auth-page .auth-brand span{background:none!important;color:var(--tefsen-text)!important;-webkit-text-fill-color:currentColor!important}
+html.tefsen-v2 .auth-page :is(.auth-message p,.auth-card p,.auth-switch,.divider){color:var(--tefsen-muted)!important}
+html.tefsen-v2 .auth-page .auth-proof span{background:var(--tefsen-surface)!important;border:1px solid var(--tefsen-border)!important;color:var(--tefsen-text)!important}
+html.tefsen-v2 .auth-page .btn-primary{background:var(--tefsen-accent)!important;color:var(--tefsen-on-accent)!important;border:1px solid var(--tefsen-accent)!important}
+html.tefsen-v2 .auth-page :is(.auth-switch button,[data-forgot],.auth-feed-link){color:var(--tefsen-accent)!important}
+html.tefsen-v2 .auth-page .auth-card input{background:var(--tefsen-bg)!important;color:var(--tefsen-text)!important;border:1px solid var(--tefsen-muted)!important}
+html.tefsen-v2 .auth-page .auth-card label{color:var(--tefsen-text)!important}
 @media(max-width:520px){
   html.tefsen-v2 .tefsen-text-social .social-plan{padding:19px}
   html.tefsen-v2 .tefsen-text-social .social-plan h2{font-size:25px}
@@ -277,14 +266,14 @@ html.tefsen-v2 .tefsen-text-social .answer-form .panel-title h3,
 html.tefsen-v2 .tefsen-text-social .answers-head h2{color:var(--social-text)!important}
 html.tefsen-v2 .tefsen-text-social .answer-form textarea{background:var(--social-surface)!important;color:var(--social-text)!important;border-color:var(--social-border)!important}
 html.tefsen-v2 .tefsen-text-social .answer-form .btn-primary,
-html.tefsen-v2 .tefsen-text-social .btn-primary{background:var(--social-text)!important;color:var(--social-inverse)!important;border-color:var(--social-text)!important;box-shadow:none!important}
+html.tefsen-v2 .tefsen-text-social .btn-primary{background:var(--social-accent)!important;color:var(--social-inverse)!important;border-color:var(--social-accent)!important;box-shadow:none!important}
 html.tefsen-v2 .tefsen-text-social .panel{box-shadow:none!important}
 html.tefsen-v2 .tefsen-text-social .social-main .widget,
 html.tefsen-v2 .tefsen-text-social .section-card{border-color:var(--social-border)!important}
 
 /* Android-parity controls: character drafts, search modes, keyboard safety. */
-html.tefsen-v2 .social-compose-modal .social-compose-draft{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#aaa;font-size:12px}
-html.tefsen-v2 .social-compose-modal .social-compose-draft button{border:1px solid #484848;border-radius:999px;background:#191919;color:#f0f0f0;min-height:36px;padding:0 15px;cursor:pointer}
+html.tefsen-v2 .social-compose-modal .social-compose-draft{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--tefsen-muted);font-size:12px}
+html.tefsen-v2 .social-compose-modal .social-compose-draft button{border:1px solid var(--tefsen-border);border-radius:999px;background:var(--tefsen-bg);color:var(--tefsen-text);min-height:36px;padding:0 15px;cursor:pointer}
 html.tefsen-v2 .social-compose-modal .social-compose-submit button:disabled{opacity:.45;cursor:not-allowed}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:18px 0}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs button{border:1px solid var(--social-border);background:transparent;color:var(--social-muted);padding:12px;border-radius:13px;cursor:pointer}

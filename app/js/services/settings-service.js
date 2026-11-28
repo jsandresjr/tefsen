@@ -1,5 +1,27 @@
 const SETTINGS_SCHEMA_VERSION = 2;
 
+export const APPEARANCE_OPTIONS = [
+  ['system', 'Use device setting', 'Follows your device’s appearance.'],
+  ['light', 'Light', 'Paper, charcoal, and citron.'],
+  ['dark', 'Dark', 'Deep charcoal with electric citron.'],
+  ['midnight', 'Midnight Ink', 'Indigo with violet and icy blue.'],
+  ['ember', 'Ember Studio', 'Oxblood with amber and rose.'],
+  ['lagoon', 'Lagoon', 'Deep teal with seafoam and periwinkle.'],
+  ['graphite', 'Graphite', 'Near-black with silver accents.']
+];
+const APPEARANCE_BACKGROUNDS = {
+  light: '#f2f2eb', dark: '#141715', midnight: '#101222',
+  ember: '#201317', lagoon: '#0c1b20', graphite: '#101010'
+};
+
+export function isDevicePalette(theme) {
+  return Object.hasOwn(APPEARANCE_BACKGROUNDS, theme) && theme !== 'light' && theme !== 'dark';
+}
+
+export function appearanceLabel(theme) {
+  return APPEARANCE_OPTIONS.find(([value]) => value === theme)?.[1] || APPEARANCE_OPTIONS[0][1];
+}
+
 const DEFAULTS = Object.freeze({
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   theme: 'system',
@@ -23,7 +45,7 @@ export function defaultUserSettings({ timeZone = '' } = {}) {
 
 function normalizeTheme(value, fallback = 'system') {
   const theme = String(value || '').trim().toLowerCase();
-  return ['light', 'dark', 'system'].includes(theme) ? theme : fallback;
+  return APPEARANCE_OPTIONS.some(([value]) => value === theme) ? theme : fallback;
 }
 
 export function normalizeUserSettings(raw = {}, { timeZone = '' } = {}) {
@@ -156,8 +178,8 @@ export function applyNotificationPreferences(model = {}, rawSettings = {}) {
 let systemThemeMedia = null;
 let systemThemeListenerBound = false;
 
-function resolveAppearance(theme) {
-  if (theme === 'light' || theme === 'dark') return theme;
+function resolvePalette(theme) {
+  if (theme !== 'system') return theme;
   try {
     return globalThis.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   } catch {
@@ -166,13 +188,15 @@ function resolveAppearance(theme) {
 }
 
 function applyAppearance(root, theme) {
-  const resolved = resolveAppearance(theme);
+  const palette = resolvePalette(theme);
+  const resolved = palette === 'light' ? 'light' : 'dark';
   root.dataset.theme = theme;
   root.dataset.appearance = resolved;
+  root.dataset.palette = palette;
   root.style.colorScheme = resolved;
 
   const metaTheme = globalThis.document?.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', resolved === 'light' ? '#f7fafb' : '#041316');
+  if (metaTheme) metaTheme.setAttribute('content', APPEARANCE_BACKGROUNDS[palette]);
 }
 
 export function applyRuntimeSettings(rawSettings = {}, root = globalThis.document?.documentElement) {

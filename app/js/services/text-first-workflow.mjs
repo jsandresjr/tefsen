@@ -25,36 +25,64 @@ export function validateTextPost(text, limits) {
   return { valid:true, message:'', content };
 }
 
-export function draftStorageKey(userId) {
+export function draftStorageKey(userId, replyTo = '') {
   const id = String(userId || '').trim();
   if (!id) throw new Error('Drafts require a signed-in account.');
-  return DRAFT_PREFIX + encodeURIComponent(id);
+  return DRAFT_PREFIX + encodeURIComponent(id) + (replyTo ? ':reply:' + encodeURIComponent(replyTo) : '');
 }
 
-export function loadDraft(storage, userId) {
+export function loadDraft(storage, userId, replyTo) {
   try {
-    const record = JSON.parse(storage.getItem(draftStorageKey(userId)) || 'null');
+    const record = JSON.parse(storage.getItem(draftStorageKey(userId, replyTo)) || 'null');
     return record && record.uid === String(userId) && typeof record.text === 'string'
       ? record.text.slice(0, 1000) : '';
   } catch { return ''; }
 }
 
-export function saveDraft(storage, userId, text) {
+export function saveDraft(storage, userId, text, replyTo) {
   try {
     const value = String(text || '').slice(0, 1000);
-    if (!value) return clearDraft(storage,userId);
-    storage.setItem(draftStorageKey(userId),JSON.stringify({
-      uid:String(userId), text:value, savedAt:new Date().toISOString()
-    }));
+    if (!value) return clearDraft(storage, userId, replyTo);
+    const key = draftStorageKey(userId, replyTo);
+    const previous = JSON.parse(storage.getItem(key) || 'null');
+    const attemptId = previous?.uid === String(userId) && previous.text === value ? previous.attemptId : undefined;
+    storage.setItem(key, JSON.stringify({ uid: String(userId), text: value, attemptId }));
     return true;
   } catch { return false; }
 }
 
-export function clearDraft(storage,userId) {
-  try { storage.removeItem(draftStorageKey(userId)); return true; }
+export function clearDraft(storage, userId, replyTo) {
+  try { storage.removeItem(draftStorageKey(userId, replyTo)); return true; }
   catch { return false; }
 }
 
+export function draftSubmissionId(storage, userId, text, replyTo, fallback = null) {
+  const key = draftStorageKey(userId, replyTo);
+  try {
+    const record = JSON.parse(storage.getItem(key) || 'null');
+    if (record?.uid === String(userId) && record.text.trim() === text && /^[a-f0-9-]{36}$/.test(record.attemptId || '')) {
+      return record.attemptId;
+    }
+  } catch {
+    // The current form can still retry in browsers that block storage.
+  }
+  const attemptId = fallback?.text === text ? fallback.id : crypto.randomUUID();
+  try {
+    storage.setItem(key, JSON.stringify({ uid: String(userId), text, attemptId }));
+  } catch {
+    // The caller retains the ID for the life of the form.
+  }
+  return attemptId;
+}
+
+export function finishDraftSubmission(storage, userId, attemptId, replyTo) {
+  try {
+    const key = draftStorageKey(userId, replyTo);
+    if (JSON.parse(storage.getItem(key) || 'null')?.attemptId === attemptId) storage.removeItem(key);
+  } catch {
+    // Preserve any newer draft.
+  }
+}
 export function normalizeSearch(value) {
   return String(value||'').trim().toLocaleLowerCase('en')
     .replace(/^@/,'').replace(/\s+/g,' ');
