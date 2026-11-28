@@ -1,15 +1,15 @@
 {
-  "name": "Tefsen — Public Thoughts & Community",
+  "name": "Tefsen",
   "short_name": "Tefsen",
   "description": "Share public text posts, reply to others and learn through community experiences.",
   "start_url": "./#/home",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#080808",
-  "theme_color": "#080808",
+  "background_color": "#141715",
+  "theme_color": "#141715",
   "icons": [
     {
-      "src": "assets/tefsen-logo.png",
+      "src": "assets/tefsen-launcher.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

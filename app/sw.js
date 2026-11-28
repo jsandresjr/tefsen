@@ -1,4 +1,4 @@
-const CACHE = 'tefsen-web-shell-v74-public-feed';
+const CACHE = 'tefsen-web-shell-v75-android-design';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
@@ -6,9 +6,9 @@ const SHELL = [
   './js/app.js', './js/services/text-first-workflow.mjs', './js/services/profile-photo-callable.js', './js/services/profile-photo-policy.mjs', './js/services/avatar-cropper.js', './js/services/avatar-crop-math.mjs', './js/stage1-safe.js', './js/config/schema.js', './js/firebase-client.js', './js/store.js', './js/utils.js',
   './js/services/auth-service.js', './js/services/account-bootstrap-service.js', './js/services/privacy-request-service.js', './js/services/data-service.js', './js/services/demo-data.js',
   './js/services/opportunity-service.js', './js/services/opportunity-demo-data.js', './js/services/opportunity-starter-data.js', './js/services/student-passport-service.js', './js/services/eligibility-engine.js', './js/services/journey-service.js', './js/services/deadline-engine.js', './js/services/home-dashboard-service.js', './js/services/saved-opportunity-service.js', './js/services/journey-priority-service.js', './js/services/journey-detail-service.js', './js/services/post-acceptance-service.js', './js/post-acceptance-view.js', './js/services/public-profile-service.js', './js/services/public-profile-record-service.js', './js/services/community-service.js', './js/services/success-story-service.js', './js/services/journey-story-service.js', './js/services/global-search-service.js', './js/services/notification-service.js', './js/services/notification-state-service.js', './js/services/saved-community-service.js', './js/services/settings-service.js', './js/services/app-check-readiness-service.js', './js/services/moderation-model.js', './js/services/moderation-service.js', './js/services/opportunity-admin-service.js',
-  './css/community-appearance.css', './js/public-feed-view.js',
+  './css/community-appearance.css', './js/public-feed-view.js', './js/signal-design.js',
   './js/services/public-feed-service.js', './js/services/public-feed-model.mjs', './js/services/community-write-service.js',
-  './assets/tefsen-logo.png', './assets/favicon.png'
+  './assets/tefsen-launcher.png'
 ];
 
 function isFirebaseRuntimeConfig(url) {

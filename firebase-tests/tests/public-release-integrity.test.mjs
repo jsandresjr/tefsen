@@ -141,7 +141,7 @@ test('critical public and authenticated entry assets exist',async()=>{
     'app/manifest.webmanifest',
     'app/sw.js',
     'assets/tefsen-logo.png',
-    'app/assets/tefsen-logo.png'
+    'app/assets/tefsen-launcher.png'
   ]){
     assert.equal(await exists(path),true,`Missing release asset: ${path}`);
   }

@@ -43,6 +43,7 @@ import {
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js';
 import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js';
+import { brandMark, signalArtwork } from './signal-design.js';
 import { validPublicEntryId } from './services/public-feed-model.mjs';
 import { postAcceptancePanelMarkup } from './post-acceptance-view.js';
 import {
@@ -58,7 +59,7 @@ import {
 import { REPORT_REASONS, buildModerationQueue } from './services/moderation-model.js';
 import { submitPostReport, listAdminReports, reviewReport } from './services/moderation-service.js';
 import {
-  icon, escapeHTML, nl2br, initials, safeUrl, relativeTime, formatCount, debounce,
+  icon, escapeHTML, nl2br, initials, safeUrl, relativeTime, timestampToDate, formatCount, debounce,
   routeParts, go, toast, copyText, roleClass, normalizeRole
 } from './utils.js';
 
@@ -232,6 +233,8 @@ const GOOGLE_PLAY_SUBSCRIPTIONS_URL = 'https://play.google.com/store/account/sub
 let appStarted = false;
 let authStatusKnown = false;
 let feedHasLoaded=false;
+let unreadAlertsOnly = false;
+let recoveryIdentifier = '';
 let lastRenderedRoute='';
 const scrollByRoute=new Map();
 let activeSearchMode = 'people';
@@ -326,6 +329,8 @@ async function handleAuthChange(user) {
   stopComments?.();stopComments=null;
   reactionState={saved:new Set(),liked:new Set()};
   feedHasLoaded=false;
+  unreadAlertsOnly = false;
+  recoveryIdentifier = '';
   adminCapability=false;
   currentUserSettings=readSettingsCache(user?.uid || 'guest');
   applyRuntimeSettings(currentUserSettings);
@@ -420,7 +425,9 @@ async function handleAuthChange(user) {
 }
 
 function loadingScreen(text = 'Opening Tefsen Web…') {
-  return `<main id="app-main" tabindex="-1" style="min-height:100vh;display:grid;place-items:center;padding:24px"><div style="text-align:center;color:#9fb1c6"><img src="assets/tefsen-logo.png?v=20261012-transparent" alt="Tefsen" style="width:86px;height:86px;object-fit:contain;border-radius:24px;margin-bottom:16px"><div>${escapeHTML(text)}</div></div></main>`;
+  return `<main id="app-main" class="signal-launch" tabindex="-1">
+    ${brandMark()}<p role="status">${escapeHTML(text)}</p>
+  </main>`;
 }
 
 function authReturnPath() {
@@ -428,54 +435,80 @@ function authReturnPath() {
   return route === 'post' && validPublicEntryId(id) && !extra ? `#/post/${id}` : '#/home';
 }
 
+function authMastheadMarkup(isRegister) {
+  const feed = authReturnPath();
+  return `<header class="signal-auth-header">
+    <a class="public-brand" href="#/home">${brandMark()}<strong>Tefsen</strong></a>
+    <a class="public-sign-in" href="${feed}">${feed === '#/home' ? 'Browse feed' : 'Back to thread'} ${icon('arrow-right', 16)}</a>
+  </header>${isRegister === undefined ? '' : `<div class="signal-segment" role="group" aria-label="Account access">
+    <button type="button" data-auth-switch="login" aria-pressed="${!isRegister}">Sign in</button>
+    <button type="button" data-auth-switch="register" aria-pressed="${isRegister}">Create account</button>
+  </div>`}`;
+}
+
+function authHeroMarkup(title, description, glyph) {
+  return `<section class="signal-panel signal-auth-hero">${signalArtwork()}
+    <div><h1>${title}</h1><p>${description}</p></div><span class="signal-auth-icon">${icon(glyph, 23)}</span>
+  </section>`;
+}
+
 function renderAuth(mode = 'login') {
   const isRegister = mode === 'register';
   root.innerHTML = `
-    <main id="app-main" class="auth-page" tabindex="-1">
-      <section class="auth-art">
-        <a class="auth-brand" href="../"><img src="assets/tefsen-logo.png?v=20261012-transparent" alt=""><span>Tefsen</span></a>
-        <div class="auth-message">
-          <h1>Your thoughts.<br><span>Your community.</span></h1>
-          <p>Share public text posts, learn from different experiences and connect through thoughtful conversations.</p>
-        </div>
-        <div class="auth-proof"><span>✓ Public conversations</span><span>✓ Text-first</span><span>✓ No private messaging</span></div>
-      </section>
-      <section class="auth-panel">
-        <div class="auth-card">
-          ${state.mode === 'demo' ? `<div class="demo-banner"><span><b>Preview mode:</b> Firebase is not connected yet.</span><a href="#" data-demo-info>Setup</a></div>` : ''}
-          <h2>${isRegister ? 'Create your account' : 'Welcome back'}</h2>
-          <p>${isRegister ? 'Create an account to share your ideas with the Tefsen community.' : 'Sign in to post, reply, and save conversations.'}</p>
-          <form class="form-grid" data-auth-form="${isRegister ? 'register' : 'login'}">
-            ${isRegister ? `<div class="field"><label for="fullName">Full name</label><input class="input" id="fullName" name="fullName" autocomplete="name" required maxlength="80"></div>` : ''}
-            ${isRegister
-              ? '<div class="field"><label for="email">Email</label><input class="input" id="email" name="email" type="email" autocomplete="email" required></div>'
-              : '<div class="field"><label for="identifier">Email or username</label><input class="input" id="identifier" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>'}
-            <div class="field"><label for="password">Password</label><input class="input" id="password" name="password" type="password" autocomplete="${isRegister ? 'new-password' : 'current-password'}" ${isRegister ? 'minlength="6"' : ''} required></div>
-            <div class="form-error" data-auth-error></div>
-            <button class="btn btn-primary btn-block" type="submit">${isRegister ? 'Create account' : 'Sign in'}</button>
-          </form>
-          ${!isRegister ? `<button class="btn" style="background:none;color:#74d9f5;padding:8px 0;margin-top:4px" type="button" data-forgot>Forgot password?</button>` : ''}
-          <div class="divider">or</div>
-          <button class="btn btn-secondary btn-block" type="button" data-google><span class="google-mark"></span> Continue with Google</button>
-          ${state.mode === 'demo' ? `<button class="btn btn-ghost btn-block" style="margin-top:10px" type="button" data-demo-login>${icon('eye',18)} Open complete demo</button>` : ''}
-          <div class="auth-switch">${isRegister ? 'Already have an account?' : 'New to Tefsen?'} <button type="button" data-auth-switch="${isRegister ? 'login' : 'register'}">${isRegister ? 'Sign in' : 'Create account'}</button></div>
-          <a class="auth-feed-link" href="${authReturnPath()}">${icon('back', 16)} Back to public browsing</a>
-        </div>
-      </section>
+    <main id="app-main" class="signal-auth" tabindex="-1">
+      ${authMastheadMarkup(isRegister)}
+      ${authHeroMarkup(isRegister ? 'Create your account' : 'Welcome back',
+        isRegister ? 'Join the conversation and share what you learn.' : 'Sign in with your email or username.', isRegister ? 'user' : 'lock')}
+      ${state.mode === 'demo' ? `<div class="demo-banner"><span><b>Preview mode:</b> Firebase is not connected yet.</span><a href="#" data-demo-info>Setup</a></div>` : ''}
+      <form class="form-grid signal-auth-form" data-auth-form="${isRegister ? 'register' : 'login'}">
+        ${isRegister ? `<div class="field"><label for="fullName">Full name</label><div class="signal-input">${icon('user', 19)}<input class="input" id="fullName" name="fullName" autocomplete="name" required maxlength="80"></div></div>` : ''}
+        <div class="field"><label for="${isRegister ? 'email' : 'identifier'}">${isRegister ? 'Email' : 'Email or username'}</label><div class="signal-input">${icon('at', 19)}
+          ${isRegister
+            ? '<input class="input" id="email" name="email" type="email" autocomplete="email" required>'
+            : '<input class="input" id="identifier" name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" required>'}
+        </div></div>
+        <div class="field"><label for="password">Password</label><div class="signal-input">${icon('lock', 20)}
+          <input class="input" id="password" name="password" type="password" autocomplete="${isRegister ? 'new-password' : 'current-password'}" ${isRegister ? 'minlength="6"' : ''} required>
+          <button class="public-icon" type="button" data-password-toggle aria-label="Show password">${icon('eye', 20)}</button>
+        </div></div>
+        ${!isRegister ? '<button class="signal-auth-forgot" type="button" data-forgot>Forgot password?</button>' : ''}
+        <div class="form-error" data-auth-error></div>
+        <button class="signal-primary" type="submit">${isRegister ? 'Create account' : 'Sign in'}</button>
+      </form>
+      <button class="signal-outline" type="button" data-google><span class="google-mark" aria-hidden="true"></span> Continue with Google</button>
+      ${state.mode === 'demo' ? `<button class="signal-outline" type="button" data-demo-login>${icon('eye',18)} Open complete demo</button>` : ''}
     </main>`;
   normalizeRenderedAccessibility(root);
 }
 
 function renderEmailConfirmation() {
-  root.innerHTML=`<main id="app-main" class="auth-page" tabindex="-1">
-    <section class="auth-art"><div class="auth-brand"><img src="assets/tefsen-logo.png?v=20261012-transparent" alt=""><span>Tefsen</span></div><div class="auth-message"><h1>Confirm your email.<br><span>Then join the conversation.</span></h1><p>Your public profile and posts stay protected until your email is verified.</p></div></section>
-    <section class="auth-panel"><div class="auth-card">
-      <h2>Check your inbox</h2><p>Open the email confirmation link sent to your account, then come back here. If the message is missing, request another.</p>
-      <button type="button" class="btn btn-primary btn-block" data-verify-check>I've verified my email</button>
-      <button type="button" class="btn btn-secondary btn-block" data-verify-resend>Resend verification email</button>
-      <button type="button" class="btn btn-ghost btn-block" data-logout>Sign out</button>
-      <p class="form-help">If you don't see a message, check Spam. An email can be resent after a short wait.</p>
-    </div></section></main>`;
+  root.innerHTML=`<main id="app-main" class="signal-auth" tabindex="-1">
+    <header class="signal-auth-header"><span class="public-brand">${brandMark()}<strong>Tefsen</strong></span></header>
+    ${authHeroMarkup('Confirm your email', 'Open the confirmation link in your inbox, then come back here.', 'at')}
+    <button type="button" class="signal-primary" data-verify-check>I've verified my email</button>
+    <button type="button" class="signal-outline" data-verify-resend>Resend verification email</button>
+    <button type="button" class="signal-outline" data-logout>Sign out</button>
+    <p class="form-help">Check Spam if the email doesn’t arrive.</p>
+    </main>`;
+}
+
+function renderPasswordRecovery() {
+  const returnPath = authReturnPath();
+  const back = returnPath.startsWith('#/post/') ? '#/sign-in' + returnPath.slice(1) : '#/sign-in';
+  root.innerHTML = `<main id="app-main" class="signal-auth" tabindex="-1">
+    <header class="signal-auth-header">
+      <a class="public-icon" href="${back}" aria-label="Back to sign in">${icon('arrow-left', 22)}</a>
+      <a class="public-brand" href="#/home">${brandMark()}<strong>Tefsen</strong></a>
+    </header>
+    ${authHeroMarkup('Account recovery', 'Enter your email or username to request a password reset link.', 'lock')}
+    <form class="form-grid signal-auth-form" data-recovery-form>
+      <div class="field"><label for="recovery-identifier">Email or username</label>
+        <div class="signal-input">${icon('at', 19)}<input class="input" id="recovery-identifier" name="identifier" value="${escapeHTML(recoveryIdentifier)}" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+      </div>
+      <p class="signal-auth-status" role="status" data-recovery-status></p>
+      <button class="signal-primary" type="submit">Send reset link</button>
+    </form>
+  </main>`;
 }
 
 function demoBanner() {
@@ -485,6 +518,7 @@ function demoBanner() {
 
 function renderShell(content, options = {}) {
   const route = currentRoute();
+  const showProfileActive = route === 'saved' || (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
   const targetScroll=lastRenderedRoute===route?window.scrollY:(scrollByRoute.get(route)||0);
   if(lastRenderedRoute && lastRenderedRoute!==route)scrollByRoute.set(lastRenderedRoute,window.scrollY);
   lastRenderedRoute=route;
@@ -493,7 +527,7 @@ function renderShell(content, options = {}) {
     <div class="app-shell tefsen-text-social">
       <header class="topbar social-topbar">
         <button class="topbar-brand social-brand" type="button" data-route="home" aria-label="Tefsen home">
-          <img src="assets/tefsen-logo.png?v=20261012-transparent" alt=""><span>Tefsen</span>
+          ${brandMark()}<span>Tefsen</span>
         </button>
         <div class="topbar-center">
           <form class="global-search" data-global-search-form role="search">
@@ -504,14 +538,13 @@ function renderShell(content, options = {}) {
         <div class="topbar-actions">
           <button class="icon-button social-search-trigger" type="button" data-route="search" aria-label="Search">${icon('search',22)}</button>
           ${quickThemeButtonMarkup()}
-          <button class="icon-button social-settings-trigger" type="button" data-route="settings" aria-label="Settings">${icon('settings',20)}</button>
+          <button class="icon-button" type="button" data-route="subscription" aria-label="Tefsen Verification">${icon('check',20)}</button>
           <button class="top-avatar" type="button" data-profile-menu aria-label="Account menu" aria-haspopup="menu" aria-expanded="${state.ui.profileMenu ? 'true' : 'false'}">${avatar(p,'sm')}</button>
         </div>
       </header>
       <aside class="sidebar social-sidebar">
         <nav class="nav-list" aria-label="Main navigation">
           ${navButton('home','Home','home',route)}
-          <button class="nav-item" type="button" data-action="compose"><span class="nav-icon">${icon('edit',20)}</span><span>Post</span></button>
           ${navButton('notifications','Alerts','bell',route)}
           ${navButton('profile','Profile','user',route)}
         </nav>
@@ -530,9 +563,9 @@ function renderShell(content, options = {}) {
         <div class="social-dock">
           <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="Home" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>Home</span></button>
           <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="Alerts" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>Alerts</span>${state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : ''}</button>
-          <button class="${route === 'profile' ? 'active' : ''}" type="button" data-route="profile" aria-label="Profile" ${route === 'profile' ? 'aria-current="page"' : ''}>${icon('user',22)}<span>Profile</span></button>
+          <button class="${showProfileActive ? 'active' : ''}" type="button" data-route="profile" aria-label="Profile" ${showProfileActive ? 'aria-current="page"' : ''}>${icon('user',22)}<span>Profile</span></button>
         </div>
-        <button class="social-dock-post" type="button" data-action="compose" aria-label="Create post">${icon('edit',22)}<span>Post</span></button>
+        <button class="social-dock-post" type="button" data-action="compose" aria-label="Create post">${icon('plus',18)}<span>Post</span></button>
       </nav>
     </div>
     ${state.ui.profileMenu ? renderProfileDropdown() : ''}`;
@@ -556,7 +589,7 @@ function renderProfileDropdown() {
       <div class="dropdown-user">${avatar(p,'sm')}<div><b>${escapeHTML(p.fullName || 'Tefsen User')}</b><small>Public text community</small></div></div>
       <button type="button" data-route="profile" role="menuitem">${icon('user',17)} <span>Your profile</span></button>
       <button type="button" data-route="saved" role="menuitem">${icon('bookmark',17)} <span>Saved posts</span></button>
-      <button type="button" data-route="subscription" role="menuitem">${icon('info',17)} <span>Student Plus</span></button>
+      <button type="button" data-route="subscription" role="menuitem">${icon('info',17)} <span>Tefsen Verification</span></button>
       <button type="button" data-route="settings" role="menuitem">${icon('settings',17)} <span>Settings and privacy</span></button>
       ${adminCapability ? `<button type="button" data-route="admin" role="menuitem">${icon('check',17)} Moderation</button>` : ''}
       <div class="dropdown-separator"></div>
@@ -647,12 +680,13 @@ function postCard(post) {
   const title = String(post.title || '').trim();
   const body = String(post.content || '').trim();
   const showTitle = Boolean(title && (body !== title && !body.startsWith(title)));
+  const handle = String(post.authorUsername || '').replace(/^@/, '');
   return `<article class="panel post-card social-post-card" data-post-id="${escapeHTML(post.id)}">
     <header class="post-head">
       <button class="social-avatar-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
       <div class="post-head-main">
         <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}</b></button>
-        <small>${relativeTime(post.createdAt)} · Public post</small>
+        <small>${post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${relativeTime(post.createdAt)}</small>
       </div>
       <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="Post options">${icon('more',20)}</button>
     </header>
@@ -672,17 +706,18 @@ function postCard(post) {
 async function renderHome() {
   const following = state.activeFeedTab === 'following';
   const cards = following
-    ? `<section class="social-empty"><div>${icon('users',28)}</div><h2>Following feed on Android</h2><p>Posts from people you follow are not synced into the Web following feed yet. Choose Everyone to read public posts here.</p><button class="social-secondary" type="button" data-feed-tab="recent">See everyone</button></section>`
+    ? `<section class="social-empty"><div>${icon('users',28)}</div><h2>Following feed on Android</h2><p>Open Tefsen on Android to see posts from people you follow.</p><button class="social-secondary" type="button" data-feed-tab="recent">Public feed</button></section>`
     : !feedHasLoaded
       ? `<section class="social-empty" role="status"><h2>Loading public posts…</h2></section>`
       : state.posts.length
       ? getFilteredPosts(state.activeFeedTab === 'trending' ? 'trending' : 'recent').map(postCard).join('')
-      : `<section class="social-empty"><div>${icon('message',28)}</div><h2>Nothing posted yet</h2><p>Share the first idea, question or useful experience with everyone.</p><button class="social-secondary" type="button" data-action="compose">Write a post</button></section>`;
-  const content = `${demoBanner()}${feedIntroMarkup(true)}
+      : `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">Write a post</button></section>`;
+  const content = `${demoBanner()}
     <div class="social-feed-tabs" role="group" aria-label="Feed selection">
-      <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">Everyone</button>
+      <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">Public feed</button>
       <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">Following</button>
     </div>
+    ${following ? '' : feedIntroMarkup(true)}
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
 }
@@ -692,7 +727,7 @@ async function renderSavedCommunity() {
     const loaded=await getSavedCommunityPosts(state.mode,state.user.uid,state.posts);
     reactionState.saved=new Set(loaded.savedIds||[]);
     const posts=loaded.posts||[];
-    renderShell(`${demoBanner()}<section class="social-saved"><div class="social-section-heading"><h1>Saved posts</h1></div><p class="social-subtle">Your saved public posts are private to your account.</p><div class="social-feed-list">${posts.length?posts.map(postCard).join(''):`<div class="social-empty"><div>${icon('bookmark',27)}</div><h2>No saved posts yet.</h2><p>Save useful public thoughts to find them again.</p><button class="social-secondary" type="button" data-route="home">Explore posts</button></div>`}</div></section>`,{right:false});
+    renderShell(`${demoBanner()}<section class="social-saved"><div class="social-section-heading"><h1>Your profile</h1></div>${profileTabs('saved')}<div class="social-feed-list">${posts.length?posts.map(postCard).join(''):`<div class="social-empty"><div>${icon('bookmark',27)}</div><h2>No saved posts yet</h2><p>Save useful public thoughts to find them again.</p><button class="social-secondary" type="button" data-route="home">Explore posts</button></div>`}</div></section>`,{right:false});
   } catch(error) {
     console.error(error);
     renderShell('<section class="social-empty"><h2>Saved posts unavailable</h2><p>Please try again later.</p></section>',{right:false});
@@ -1709,7 +1744,7 @@ function renderPassportOnboarding(passport) {
     <div class="passport-onboarding-page">
       <section class="passport-onboarding-shell">
         <aside class="passport-onboarding-aside">
-          <a class="passport-onboarding-brand" href="../" aria-label="Tefsen home"><img src="assets/tefsen-logo.png?v=20261012-transparent" alt=""><span>Tefsen</span></a>
+          <a class="passport-onboarding-brand" href="#/home" aria-label="Tefsen home">${brandMark()}<span>Tefsen</span></a>
           <div>
             <span class="opportunity-kicker">PRIVATE STUDENT PASSPORT</span>
             <h1>Tell Tefsen what you are working toward.</h1>
@@ -3349,15 +3384,21 @@ async function renderPostDetail(postId) {
   currentComments = [];
   const draw = () => {
     const liked = reactionState.liked.has(post.id), saved = reactionState.saved.has(post.id);
-    const content = `<button class="btn btn-ghost" style="margin-bottom:14px" data-back>${icon('back',17)} Back</button>
+    const guestVisible = post.guestPublic === true;
+    const content = `<div class="social-conversation-header"><button type="button" class="public-icon" data-back aria-label="Back">${icon('arrow-left',22)}</button><h1>Conversation</h1><button type="button" class="public-icon" data-jump-replies aria-label="Jump to replies">${icon('comment',21)}</button></div>
+      <div class="signal-panel public-conversation">
+      <div class="public-conversation-label">${signalArtwork()}${icon(guestVisible ? 'globe' : 'message', 15)} ${guestVisible ? 'Public post' : 'Original post'}</div>
       <article class="panel detail-card">
         <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)} &nbsp; ${relativeTime(post.createdAt)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
-        <div class="post-body">${structuredPostMarkup(post)}<span class="post-subject">${escapeHTML(post.subject || 'General')}</span>${post.title && !(post.content || '').startsWith(post.title) ? `<h1>${escapeHTML(post.title)}</h1>` : ''}<p>${nl2br(post.content || '')}</p>${post.imageUrls?.length ? `<div class="post-image-grid ${post.imageUrls.length > 1 ? 'two' : 'one'}">${post.imageUrls.slice(0,2).map((url,i)=>`<img class="post-image" src="${safeUrl(url)}" alt="Post image ${i+1}">`).join('')}</div>` : (post.imageUrl ? `<img class="post-image" src="${safeUrl(post.imageUrl)}" alt="Post image">` : '')}${post.tags?.length ? `<div class="tag-row">${post.tags.map(t=>`<span class="tag">#${escapeHTML(t)}</span>`).join('')}</div>`:''}</div>
+        <div class="post-body">${structuredPostMarkup(post)}<span class="post-subject">${escapeHTML(post.subject || 'General')}</span>${post.title && !(post.content || '').startsWith(post.title) ? `<h2>${escapeHTML(post.title)}</h2>` : ''}<p>${nl2br(post.content || '')}</p>${post.imageUrls?.length ? `<div class="post-image-grid ${post.imageUrls.length > 1 ? 'two' : 'one'}">${post.imageUrls.slice(0,2).map((url,i)=>`<img class="post-image" src="${safeUrl(url)}" alt="Post image ${i+1}">`).join('')}</div>` : (post.imageUrl ? `<img class="post-image" src="${safeUrl(post.imageUrl)}" alt="Post image">` : '')}${post.tags?.length ? `<div class="tag-row">${post.tags.map(t=>`<span class="tag">#${escapeHTML(t)}</span>`).join('')}</div>`:''}</div>
         <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="Like post" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="Comments"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(currentComments.length || post.commentCount)}</span></button><button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?'Saved':'Save'}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>Share</button></footer>
-      </article>
-      <section class="panel answer-form"><div class="panel-title"><h3>Write a reply</h3><small>${post.guestPublic === true ? 'Anyone can read your reply.' : 'Be clear and respectful'}</small></div><form data-comment-form="${escapeHTML(post.id)}" data-guest-public="${post.guestPublic === true}"><textarea class="textarea" name="content" aria-label="Your reply" placeholder="Write a useful reply…" required maxlength="1000">${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn btn-primary" type="submit">Post reply</button></div></form></section>
-      <div class="answers-head"><h2 style="margin:0">${currentComments.length} ${currentComments.length===1?'Reply':'Replies'}</h2></div>
-      <div>${currentComments.length ? currentComments.map(answerCard).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>`;
+      </article></div>
+      <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? 'Public replies' : 'Replies'}</h2><span class="social-reply-count" aria-label="${currentComments.length} replies">${currentComments.length}</span></div>
+      <div class="social-reply-list">${currentComments.length ? currentComments.map(answerCard).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
+      <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-guest-public="${guestVisible}">
+        <textarea class="textarea" name="content" aria-label="Your reply" placeholder="${guestVisible ? 'Public reply' : 'Write a reply'}" required maxlength="1000">${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea>
+        <div class="social-reply-actions"><small>${guestVisible ? 'Anyone can read your reply.' : 'Be clear and respectful.'}</small><button class="signal-primary" type="submit">Send ${icon('send',17)}</button></div>
+      </form></section>`;
     renderShell(content);
   };
   draw();
@@ -3403,10 +3444,9 @@ function notification21Item(n) {
     data-notification="${escapeHTML(n.id)}" data-notification-route="${escapeHTML(n.route||'')}">
     <span class="notification21-icon">${icon(notificationIconName(n),18)}</span>
     <span class="notification21-copy">
-      <span class="notification21-meta"><b>${escapeHTML(n.category==='attention'?'Needs attention':n.category==='planning'?'Your plan':'Community update')}</b>${time?`<small>${escapeHTML(time)}</small>`:''}</span>
+      ${time ? `<span class="notification21-meta"><small>${escapeHTML(time)}</small></span>` : ''}
       <strong>${escapeHTML(n.title||'Tefsen update')}</strong>
       <p>${escapeHTML(n.message||'')}</p>
-      <small class="notification21-action">${escapeHTML(n.actionLabel||'Open')} →</small>
     </span>
     ${n.read?'':'<span class="notification21-dot" aria-label="Unread"></span>'}
   </button>`;
@@ -3426,17 +3466,35 @@ function notification21Section(title,eyebrow,rows,description='') {
 }
 
 async function renderNotifications() {
+  const userId = state.user?.uid;
   renderShell('<div class="social-notifications"><h1>Notifications</h1><p class="social-subtle">Loading community activity…</p></div>',{right:false});
   try {
     const model = await refreshNotificationCenterData();
+    if (state.user?.uid !== userId || currentRoute() !== 'notifications') return;
     const activity = model.sections?.activity || [];
-    const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>Notifications</h1>${activity.some(n=>!n.read) ? '<button class="social-secondary" type="button" data-notifications-mark-all>Mark all as read</button>' : ''}</div>
-      ${activity.length ? `<div class="social-notification-list">${activity.map(notification21Item).join('')}</div>` : `<div class="social-empty social-alert-empty"><div>${icon('bell',30)}</div><h2>You're all caught up.</h2><p>Replies and community activity will appear here.</p></div>`}</section>`;
-    renderShell(content,{right:false});
+    renderInbox(activity);
   } catch (error) {
     console.error(error);
-    renderShell('<section class="social-empty"><h2>Notifications unavailable</h2><p>Please try again.</p></section>',{right:false});
+    if (state.user?.uid === userId && currentRoute() === 'notifications') renderShell('<section class="social-empty"><h2>Notifications unavailable</h2><button class="social-secondary" type="button" data-inbox-retry>Retry inbox</button></section>',{right:false});
   }
+}
+
+function renderInbox(activity) {
+  const unread = activity.filter(item => !item.read);
+  const visible = unreadAlertsOnly ? unread : activity;
+  const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>Notifications</h1></div>
+      <section class="signal-panel social-inbox-summary">${signalArtwork()}<h2>${unread.length} unread</h2>
+        ${unread.length ? '<button class="signal-outline" type="button" data-notifications-mark-all>Mark all read</button>' : ''}
+      </section>
+      <div class="signal-segment" role="group" aria-label="Notification filter">
+        <button type="button" data-inbox-filter="all" aria-pressed="${!unreadAlertsOnly}">All (${activity.length})</button>
+        <button type="button" data-inbox-filter="unread" aria-pressed="${unreadAlertsOnly}">Unread (${unread.length})</button>
+      </div>
+      ${visible.length ? `<div class="social-notification-list">${visible.map(notification21Item).join('')}</div>`
+      : `<div class="social-empty social-alert-empty"><div>${icon('bell',30)}</div><h2>${unreadAlertsOnly ? 'No unread notifications' : 'You’re all caught up'}</h2>
+        ${unreadAlertsOnly && activity.length ? '<button class="social-secondary" type="button" data-inbox-filter="all">See all notifications</button>' : '<p>Replies and activity from your community will appear here.</p>'}</div>`}
+    </section>`;
+    renderShell(content,{right:false});
 }
 function renderPrivateMessagingUnavailable() {
   const content=`${demoBanner()}
@@ -3483,28 +3541,54 @@ function renderLeaderboardRetired() {
   renderShell(content,{wide:true,right:false});
 }
 
+function profileTabs(current = 'posts') {
+  return `<nav class="signal-segment social-profile-tabs" aria-label="Your profile views">
+    <a href="#/profile" ${current === 'posts' ? 'aria-current="page"' : ''}>${icon('message',17)} Posts</a>
+    <a href="#/saved" ${current === 'saved' ? 'aria-current="page"' : ''}>${icon('bookmark',17)} Saved</a>
+  </nav>`;
+}
+
 async function renderProfile(userId = '') {
+  const currentUserId = state.user.uid;
   let profile = state.profile;
-  if (userId && userId !== state.user.uid) {
+  if (userId && userId !== currentUserId) {
     profile = await getUserById(state.mode,userId).catch(()=>null);
+    if (state.user?.uid !== currentUserId || currentRoute() !== 'profile' || routeParts()[1] !== userId) return;
     profile ||= {uid:userId,fullName:'Tefsen User',role:'Student'};
   }
-  const own = !userId || userId === state.user.uid;
+  const own = !userId || userId === currentUserId;
   const posts = state.posts.filter(p=>postBelongsToUser(p,profile?.uid||'') && isPublicProfileActivity(p));
   const displayName=profile?.fullName || profile?.displayName || 'Tefsen User';
   const handle=profile?.username ? '@'+String(profile.username).replace(/^@/,'') : '';
+  const accountDate = timestampToDate(profile?.accountCreatedAtMillis || profile?.createdAt);
+  const joined = accountDate ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(accountDate) : '';
+  const school = profile?.university || profile?.school;
+  const stats = [['Posts', posts.length], ['Followers', profile?.followerCount], ['Following', profile?.followingCount]];
   const content = `${demoBanner()}<section class="social-profile">
     <div class="social-section-heading"><h1>${own?'Your profile':'Profile'}</h1>${own?`<button class="social-icon-button" type="button" data-route="settings" aria-label="Settings">${icon('settings',22)}</button>`:''}</div>
-    <div class="social-profile-overview"><div class="social-profile-top">${avatar(profile,'lg')}<div>${own?'<button class="social-secondary" type="button" data-edit-profile>Edit profile</button>':'<button class="social-secondary" type="button" data-profile-activity-jump>View posts</button>'}</div></div>
-    <h2>${escapeHTML(displayName)} ${verifiedMark(profile?.verified,profile?.role)}</h2>
-    ${handle?`<p class="social-handle">${escapeHTML(handle)}</p>`:''}
-    ${profile?.bio?`<p class="social-bio">${escapeHTML(profile.bio)}</p>`:''}
-    ${profile?.school||profile?.university?`<p class="social-school">${escapeHTML(profile.school||profile.university)}</p>`:''}
-    <div class="social-profile-stats"><span><strong>${posts.length}</strong> Posts</span><span>${escapeHTML(normalizeRole(profile?.role||'Student'))}</span></div>
-    ${profile?.verified ? '<p class="social-verification">✓ Academic verified</p>' : ''}
+    ${own ? profileTabs() : ''}
+    <div class="signal-panel social-profile-overview">
+      <div class="social-profile-identity">${signalArtwork()}
+        <div class="social-profile-top"><div class="social-profile-avatar">${avatar(profile,'lg')}</div>
+          <div><h2>${escapeHTML(displayName)} ${verifiedMark(profile?.verified,profile?.role)}</h2>
+            ${handle ? `<p class="social-handle">${escapeHTML(handle)}</p>` : ''}
+            ${joined ? `<p class="social-joined">Joined ${escapeHTML(joined)}</p>` : ''}
+          </div>
+        </div>
+        <div class="social-profile-actions">
+          ${profile?.isPrivate === true ? `<span>${icon('lock', 13)} Private</span>` : ''}
+          ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} Edit profile</button>`
+            : '<button class="social-secondary" type="button" data-profile-activity-jump>View posts</button>'}
+        </div>
+      </div>
+      <div class="social-profile-details">
+        ${school ? `<p class="social-school">${icon('globe',16)} ${escapeHTML(school)}</p>` : ''}
+        ${profile?.bio ? `<p class="social-bio">${escapeHTML(profile.bio)}</p>` : ''}
+        <div class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
+          .map(([label, value]) => `<span><strong>${formatCount(value)}</strong>${label}</span>`).join('')}</div>
+      </div>
     </div>
-    ${own?`<button type="button" data-route="subscription" class="social-plus-card"><span>${icon('check',24)}</span><span><strong>Discover Student Plus</strong><small>Optional features and more room to write.</small></span>${icon('chevron-right',20)}</button>`:''}
-    <div class="social-profile-tabs"><span>Posts</span>${own?'<button type="button" data-route="saved">Saved posts →</button>':''}</div>
+    ${own?`<button type="button" data-route="subscription" class="social-plus-card"><span>${icon('check',24)}</span><span><strong>Tefsen Verification</strong><small>Explore badges and longer posts.</small></span>${icon('arrow-right',20)}</button>`:''}
     <div class="social-feed-list" id="profile-public-activity">${posts.length ? posts.map(postCard).join('') : `<section class="social-empty"><h2>No posts yet.</h2>${own?'<button class="social-secondary" type="button" data-action="compose">Create your first post</button>':''}</section>`}</div>
   </section>`;
   renderShell(content,{right:false});
@@ -3515,7 +3599,7 @@ async function renderSubscription() {
   try{usage=await getDailyPostUsage(state.mode,state.user.uid)}catch{}
   const isPlus=policy.subscribed===true;
   const limit=Number.isFinite(policy.dailyTextPosts)?String(policy.dailyTextPosts):'Unlimited';
-  const content=`${demoBanner()}<section class="social-subscription"><div class="social-section-heading"><h1>Student Plus</h1></div><div class="social-plan"><span class="social-plan-kicker">OPTIONAL MEMBERSHIP</span><h2>${isPlus?'Your Student Plus is active':'More room for your ideas.'}</h2><p>Tefsen is a public text-first community. Your current plan allows ${limit} text posts per day.</p><div class="social-plan-metrics"><span><strong>${usage.textPosts||0}</strong> Text posts today</span><span><strong>${limit}</strong> Daily text-post allowance</span></div><p>Posting is public. There are no private chats, calls or post-image attachments in this web composer.</p><a class="social-plan-action" href="${isPlus?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${isPlus?'Manage on Google Play':'View Student Plus on Google Play'}</a><small>Current pricing and subscription terms are shown by Google Play. No purchase is made on this page.</small></div></section>`;
+  const content=`${demoBanner()}<section class="social-subscription"><div class="social-section-heading"><h1>Tefsen Verification</h1></div><div class="signal-panel social-plan">${signalArtwork()}<h2>${isPlus?'Active subscription':'More room for your ideas'}</h2><p>Your current plan allows ${limit} text posts per day.</p><div class="social-plan-metrics"><span><strong>${usage.textPosts||0}</strong> Text posts today</span><span><strong>${limit}</strong> Daily text-post allowance</span></div><a class="social-plan-action" href="${isPlus?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${isPlus?'Manage on Google Play':'View Tefsen on Google Play'}</a><small>Google Play shows current prices and subscription terms.</small></div></section>`;
   renderShell(content,{right:false});
 }
 function settingsToggleMarkup(key, checked, label) {
@@ -3525,7 +3609,7 @@ function settingsToggleMarkup(key, checked, label) {
 function settingsThemeMarkup(selected = 'system') {
   return `<div class="settings25-theme-options" role="radiogroup" aria-label="Appearance">
     ${APPEARANCE_OPTIONS.map(([value,label,detail]) => `<button class="settings25-theme-choice ${selected === value ? 'active' : ''}" type="button" data-settings-theme="${value}" role="radio" aria-checked="${selected === value}">
-      <span class="settings25-theme-preview ${value}" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="appearance-swatch" data-swatch="${value}" aria-hidden="true"></span>
       <span><b>${label}</b><small>${detail}</small></span>
     </button>`).join('')}
   </div>`;
@@ -3954,7 +4038,8 @@ function renderRoute() {
       guestFeed.show(route === 'post' ? (param2 === undefined ? param || '' : '') : null);
     } else {
       guestFeed.leave();
-      renderAuth(route === 'join' ? 'register' : 'login');
+      if (route === 'recover') renderPasswordRecovery();
+      else renderAuth(route === 'join' ? 'register' : 'login');
     }
     return;
   }
@@ -4070,12 +4155,14 @@ function openComposer() {
   const draft=loadDraft(localStorage,state.user.uid);
   modalRoot.innerHTML=`<div class="modal-backdrop" data-modal-backdrop><section class="modal social-compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
     <header class="modal-head"><h2 id="compose-title">New post</h2><button class="close-btn" type="button" data-close-modal aria-label="Close">${icon('close',20)}</button></header>
-    <div class="modal-body"><div class="social-compose-author">${avatar(state.profile,'sm')}<div><b>${escapeHTML(state.profile?.fullName||'Tefsen User')}</b><small>Sharing with everyone</small></div></div>
-    <form class="form-grid" data-compose-form><label class="sr-only" for="social-compose-text">Your public post</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required placeholder="An idea, a lesson, or news worth sharing…">${escapeHTML(draft)}</textarea>
-    <div class="social-compose-meta"><span>Only text. ${limits.maxChars} characters max.</span><span data-compose-count>${[...draft].length}/${limits.maxChars}</span></div>
+    <div class="modal-body"><form class="form-grid" data-compose-form>
+    <div class="signal-segment" role="group" aria-label="Post editor view"><button type="button" data-compose-tab="write" aria-pressed="true">Write</button><button type="button" data-compose-tab="preview" aria-pressed="false">Preview</button></div>
+    <div class="signal-panel social-compose-audience">${signalArtwork()}${icon('globe',15)} Public feed</div>
+    <label class="sr-only" for="social-compose-text">Your public post</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required autofocus placeholder="Share a thought, a question, or something you learned…">${escapeHTML(draft)}</textarea>
+    <div class="social-compose-meta"><span>Draft saved on this device</span><span data-compose-count>${draft.length}/${limits.maxChars}</span></div>
     <div class="social-compose-draft" data-compose-draft-controls><small>Saved privately on this browser for your current account.</small><button type="button" data-compose-clear>Clear draft</button></div>
-    <p class="social-compose-rule">Keep it respectful. Add a source link when sharing news.</p>
-    <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">Publish to the public feed?</h3><p data-compose-preview-text></p><small>Anyone can read your post, display name, and username. Flagged posts stay private during review.</small></section>
+    <p class="social-compose-rule"><strong>Before you post</strong> Keep it respectful. Add a source link when sharing news.</p>
+    <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">Publish to the public feed?</h3><div class="social-compose-author">${avatar(state.profile,'sm')}<b>${escapeHTML(state.profile?.fullName || 'Tefsen member')}</b></div><p data-compose-preview-text></p><small>Anyone can read your post, display name, and username. Flagged posts stay private during review.</small></section>
     <div class="form-error" data-compose-error role="status"></div>
     <div class="social-compose-submit"><button class="btn btn-ghost" type="button" data-compose-edit hidden>Keep editing</button><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>Review post</button></div>
     </form></div></section></div>`;
@@ -4284,6 +4371,7 @@ async function handleClick(event) {
   }
   const switchEl = event.target.closest('[data-auth-switch]');
   if (switchEl) {
+    if (switchEl.getAttribute('aria-pressed') === 'true') return;
     const mode = switchEl.dataset.authSwitch;
     if (['sign-in', 'join'].includes(currentRoute())) {
       const returnPath = authReturnPath();
@@ -4293,10 +4381,23 @@ async function handleClick(event) {
     }
     return;
   }
+  const passwordToggle = event.target.closest('[data-password-toggle]');
+  if (passwordToggle) {
+    const field = passwordToggle.form.elements.namedItem('password');
+    const visible = field.type === 'password';
+    field.type = visible ? 'text' : 'password';
+    passwordToggle.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+    return;
+  }
   if (event.target.closest('[data-google]')) { await withButton(event.target.closest('[data-google]'), () => signInGoogle(state.mode).catch(e=>toast(humanError(e),'error'))); return; }
   if (event.target.closest('[data-demo-login]')) { await signIn(state.mode,'demo@tefsen.com','demo123'); return; }
   if (event.target.closest('[data-demo-info]')) { event.preventDefault(); openDemoInfo(); return; }
-  if (event.target.closest('[data-forgot]')) { handleForgot(); return; }
+  if (event.target.closest('[data-forgot]')) {
+    recoveryIdentifier = root.querySelector('[data-auth-form] input[name="identifier"]')?.value.trim() || '';
+    const returnPath = authReturnPath();
+    go('recover' + (returnPath.startsWith('#/post/') ? returnPath.slice(1) : ''));
+    return;
+  }
   if(event.target.closest('[data-retry-boot]')){appStarted=false;await boot();return;}
   if(event.target.closest('[data-retry-profile]')){if(state.user)await handleAuthChange(state.user);return;}
   const confirmation=event.target.closest('[data-verify-check]');
@@ -4319,6 +4420,13 @@ async function handleClick(event) {
     return;
   }
   if (event.target.closest('[data-action="compose"]')) { openComposer(); return; }
+  const composeTab = event.target.closest('[data-compose-tab]');
+  if (composeTab) {
+    if (composeTab.form.dataset.submitting || composeTab.getAttribute('aria-pressed') === 'true') return;
+    if (composeTab.dataset.composeTab === 'write') showComposePreview(composeTab.form, '');
+    else composeTab.form.requestSubmit();
+    return;
+  }
   const editPreview = event.target.closest('[data-compose-edit]');
   if (editPreview) {
     if (!editPreview.form.dataset.submitting) showComposePreview(editPreview.form, '');
@@ -4412,6 +4520,17 @@ async function handleClick(event) {
   const report = event.target.closest('[data-report]');
   if (report) { openReportModal(report.dataset.report); return; }
   if (event.target.closest('[data-notifications-mark-all]')) { await handleNotificationsMarkAll(event.target.closest('[data-notifications-mark-all]')); return; }
+  if (event.target.closest('[data-inbox-retry]')) { await renderNotifications(); return; }
+  const notificationFilter = event.target.closest('[data-inbox-filter]');
+  if (notificationFilter) {
+    const filter = notificationFilter.dataset.inboxFilter;
+    if (unreadAlertsOnly === (filter === 'unread')) return;
+    unreadAlertsOnly = filter === 'unread';
+    const activity = state.notifications.filter(item => item.category === 'activity');
+    renderInbox(activity);
+    root.querySelector(`.signal-segment [data-inbox-filter="${filter}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   const markNotificationSection = event.target.closest('[data-notifications-mark-section]');
   if (markNotificationSection) { await handleNotificationsMarkSection(markNotificationSection, markNotificationSection.dataset.notificationsMarkSection || ''); return; }
   const notification = event.target.closest('[data-notification]');
@@ -4438,6 +4557,12 @@ async function handleClick(event) {
     document.getElementById('profile-public-activity')?.scrollIntoView({ behavior:'smooth', block:'start' });
     return;
   }
+  if (event.target.closest('[data-jump-replies]')) {
+    const heading = document.getElementById('conversation-replies');
+    heading?.focus();
+    heading?.scrollIntoView({ block: 'start' });
+    return;
+  }
   if (event.target.closest('[data-edit-profile]')) { openEditProfile(); return; }
   const subject = event.target.closest('[data-subject]');
   if (subject) { state.searchQuery = subject.dataset.subject; go(`search/${encodeURIComponent(subject.dataset.subject)}`); return; }
@@ -4446,6 +4571,7 @@ async function handleClick(event) {
 async function handleSubmit(event) {
   const form = event.target;
   if (form.matches('[data-auth-form]')) { event.preventDefault(); await handleAuthForm(form); return; }
+  if (form.matches('[data-recovery-form]')) { event.preventDefault(); await handleForgot(form); return; }
   if (form.matches('[data-global-search-form]')) { event.preventDefault(); const term = new FormData(form).get('q')?.trim(); if (term) go(`search/${encodeURIComponent(term)}`); return; }
   if (form.matches('[data-compose-form]')) { event.preventDefault(); await handleCompose(form); return; }
   if (form.matches('[data-comment-form]')) { event.preventDefault(); await handleComment(form); return; }
@@ -4485,11 +4611,23 @@ async function handleAuthForm(form) {
   });
 }
 
-async function handleForgot() {
-  const identifier = document.querySelector('[data-auth-form] input[name="identifier"]')?.value?.trim();
-  if (!identifier) { toast('Enter your email or username first.', 'error'); return; }
-  try { await resetPassword(state.mode,identifier); toast(state.mode==='demo'?'Preview: password reset is ready when Firebase is connected.':'If an account matches, check its email for a reset link.','success'); }
-  catch(e){ toast(humanError(e),'error'); }
+async function handleForgot(form) {
+  const status = form.querySelector('[data-recovery-status]');
+  const identifier = String(new FormData(form).get('identifier') || '').trim();
+  if (!identifier) { status.textContent = 'Enter your email or username.'; return; }
+  await withButton(form.querySelector('button[type="submit"]'), async () => {
+    status.textContent = '';
+    status.classList.remove('form-error');
+    try {
+      await resetPassword(state.mode, identifier);
+      status.textContent = state.mode === 'demo'
+        ? 'Password recovery is ready when Firebase is connected.'
+        : 'If an account matches, check its email for a reset link.';
+    } catch (error) {
+      status.classList.add('form-error');
+      status.textContent = humanError(error);
+    }
+  });
 }
 
 async function handleCompose(form) {
@@ -4535,6 +4673,8 @@ function showComposePreview(form, text) {
   field.hidden = showingPreview;
   form.querySelector('[data-compose-draft-controls]').hidden = showingPreview;
   form.querySelector('[data-compose-edit]').hidden = !showingPreview;
+  form.querySelector('[data-compose-tab="write"]').setAttribute('aria-pressed', String(!showingPreview));
+  form.querySelector('[data-compose-tab="preview"]').setAttribute('aria-pressed', String(showingPreview));
   const preview = form.querySelector('[data-compose-preview]');
   preview.hidden = !showingPreview;
   preview.querySelector('[data-compose-preview-text]').textContent = text;
@@ -5566,7 +5706,7 @@ document.addEventListener('input', event => {
     if(state.user?.uid)saveDraft(localStorage,state.user.uid,field.value);
     const limit=Number(field.maxLength)||300;
     const counter=field.form?.querySelector('[data-compose-count]');
-    if(counter)counter.textContent=[...field.value].length+'/'+limit;
+    if(counter)counter.textContent=field.value.length+'/'+limit;
     const submit=field.form?.querySelector('button[type="submit"]');
     if(submit && field.form?.dataset.submitting!=='true')submit.disabled=!field.value.trim();
     return;

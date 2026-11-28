@@ -15,9 +15,9 @@ test('document provides keyboard skip navigation without making the whole app a 
 });
 
 test('all major app shells expose a stable focusable main target',()=>{
-  assert.match(app,/loadingScreen[\s\S]*<main id="app-main" tabindex="-1"/);
-  assert.match(app,/renderAuth[\s\S]*<main id="app-main" class="auth-page" tabindex="-1"/);
-  assert.match(app,/renderShell[\s\S]*<main id="app-main" class="main-area" tabindex="-1"/);
+  assert.match(app,/loadingScreen[\s\S]*<main id="app-main" class="signal-launch" tabindex="-1"/);
+  assert.match(app,/renderAuth[\s\S]*<main id="app-main" class="signal-auth" tabindex="-1"/);
+  assert.match(app,/renderShell[\s\S]*<main id="app-main" class="main-area social-main" tabindex="-1"/);
 });
 
 test('skip link is visually hidden until keyboard focus',()=>{
