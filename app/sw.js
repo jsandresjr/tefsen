@@ -1,4 +1,4 @@
-const CACHE = 'tefsen-web-shell-v75-android-design';
+const CACHE = 'tefsen-web-shell-v76-app-check';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest',

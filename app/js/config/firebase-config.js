@@ -18,8 +18,13 @@ window.TEFSEN_FIREBASE_CONFIG = {
   measurementId: "G-VQ8W2H5YD2"
 };
 
+// Public reCAPTCHA Enterprise site key for the registered Tefsen Web app.
+window.TEFSEN_APPCHECK_ENTERPRISE_SITE_KEY = ["tefsen.com", "www.tefsen.com"].includes(window.location.hostname)
+  ? "6LcnQjYuAAAAAJfi3cpSL5WSR7yQ1ufF0hcNNpe0"
+  : "";
+
 // Optional: reCAPTCHA v3 site key for Firebase App Check.
-// This Web build currently uses ReCaptchaV3Provider. A site key is public client
+// ReCaptchaV3Provider is supported for existing v3 registrations. A site key is public client
 // configuration, not a secret. Leave it empty until the Web App Check provider
 // is registered in Firebase Console, then validate traffic before enforcement.
 window.TEFSEN_APPCHECK_SITE_KEY = "";

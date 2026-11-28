@@ -15,10 +15,10 @@ window.TEFSEN_FIREBASE_CONFIG = {
   appId: "PASTE_WEB_APP_ID"
 };
 
-// Optional: reCAPTCHA v3 site key for Firebase App Check.
-// This Web build currently uses ReCaptchaV3Provider. A site key is public client
-// configuration, not a secret. Leave it empty until the Web App Check provider
-// is registered in Firebase Console, then validate traffic before enforcement.
+// Public site key for the existing Firebase Web App Check registration.
+// Set the Enterprise key for a score-based reCAPTCHA Enterprise registration.
+// ReCaptchaV3Provider remains available for existing reCAPTCHA v3 registrations.
+window.TEFSEN_APPCHECK_ENTERPRISE_SITE_KEY = "";
 window.TEFSEN_APPCHECK_SITE_KEY = "";
 
 // Demo mode lets you preview the complete interface before Firebase is connected.
