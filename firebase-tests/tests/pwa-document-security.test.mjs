@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const index = await readFile(new URL('../../app/index.html', import.meta.url), 'utf8');
+const app = await readFile(new URL('../../app/js/app.js', import.meta.url), 'utf8');
 const sw = await readFile(new URL('../../app/sw.js', import.meta.url), 'utf8');
 
 function block(startNeedle,endNeedle){
@@ -69,12 +70,14 @@ test('static asset cache stores only successful same-origin basic responses',()=
 
 test('offline shell explicitly includes direct and transitive startup modules',()=>{
   const shell=block('const SHELL = [','];');
+  const entryPoint = index.match(/src="(js\/app\.js\?v=\d+)"/)?.[1];
+  const dataService = app.match(/from '(\.\/services\/data-service\.js\?v=\d+)'/)?.[1];
+  assert.ok(entryPoint && shell.includes(`'./${entryPoint}'`));
+  assert.ok(dataService && shell.includes(`'./js/${dataService.slice(2)}'`));
   for(const path of [
-    './js/app.js',
     './js/firebase-client.js',
     './js/services/auth-service.js',
     './js/services/account-bootstrap-service.js',
-    './js/services/data-service.js',
     './js/services/demo-data.js',
     './js/services/opportunity-demo-data.js'
   ]){

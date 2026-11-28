@@ -12,7 +12,7 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js';
+} from './services/data-service.js?v=77';
 import { getOpportunities, getOpportunityById, getOpportunitySearchCorpus } from './services/opportunity-service.js';
 import { getStudentPassport, saveStudentPassport, studentPassportCompleteness, studentPassportCompletionDetails, validateStudentPassportInput, studentPassportOnboardingProgress, shouldShowPassportOnboarding, emptyStudentPassport } from './services/student-passport-service.js';
 import { evaluateEligibility, scoreOpportunityMatch } from './services/eligibility-engine.js';

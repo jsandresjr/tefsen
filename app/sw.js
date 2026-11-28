@@ -1,10 +1,10 @@
-const CACHE = 'tefsen-web-shell-v76-app-check';
+const CACHE = 'tefsen-web-shell-v77-startup';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/app.css', './css/premium.css', './css/premium-v2.css', './css/social-cleanup.css', './css/opportunities.css', './css/student-passport.css', './css/journey.css', './css/communities.css', './css/admin.css', './css/v2.css', './css/v3-polish.css', './css/v4-profile.css', './css/home-dashboard.css', './css/v25-settings.css', './css/v27-moderation.css', './css/v28-recognition.css', './css/v29-search-integrity.css', './css/light-theme.css', './css/stage1-safe.css', './css/text-first.css',
-  './js/app.js', './js/services/text-first-workflow.mjs', './js/services/profile-photo-callable.js', './js/services/profile-photo-policy.mjs', './js/services/avatar-cropper.js', './js/services/avatar-crop-math.mjs', './js/stage1-safe.js', './js/config/schema.js', './js/firebase-client.js', './js/store.js', './js/utils.js',
-  './js/services/auth-service.js', './js/services/account-bootstrap-service.js', './js/services/privacy-request-service.js', './js/services/data-service.js', './js/services/demo-data.js',
+  './js/app.js?v=77', './js/services/text-first-workflow.mjs', './js/services/profile-photo-callable.js', './js/services/profile-photo-policy.mjs', './js/services/avatar-cropper.js', './js/services/avatar-crop-math.mjs', './js/stage1-safe.js', './js/config/schema.js', './js/firebase-client.js', './js/store.js', './js/utils.js',
+  './js/services/auth-service.js', './js/services/account-bootstrap-service.js', './js/services/privacy-request-service.js', './js/services/data-service.js?v=77', './js/services/demo-data.js',
   './js/services/opportunity-service.js', './js/services/opportunity-demo-data.js', './js/services/opportunity-starter-data.js', './js/services/student-passport-service.js', './js/services/eligibility-engine.js', './js/services/journey-service.js', './js/services/deadline-engine.js', './js/services/home-dashboard-service.js', './js/services/saved-opportunity-service.js', './js/services/journey-priority-service.js', './js/services/journey-detail-service.js', './js/services/post-acceptance-service.js', './js/post-acceptance-view.js', './js/services/public-profile-service.js', './js/services/public-profile-record-service.js', './js/services/community-service.js', './js/services/success-story-service.js', './js/services/journey-story-service.js', './js/services/global-search-service.js', './js/services/notification-service.js', './js/services/notification-state-service.js', './js/services/saved-community-service.js', './js/services/settings-service.js', './js/services/app-check-readiness-service.js', './js/services/moderation-model.js', './js/services/moderation-service.js', './js/services/opportunity-admin-service.js',
   './css/community-appearance.css', './js/public-feed-view.js', './js/signal-design.js',
   './js/services/public-feed-service.js', './js/services/public-feed-model.mjs', './js/services/community-write-service.js',
@@ -31,7 +31,7 @@ async function networkOnlyConfig(request) {
 
 async function navigationResponse(request) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache:'no-cache' });
     await updateCachedNavigation(response);
     return response;
   } catch {
@@ -41,7 +41,7 @@ async function navigationResponse(request) {
 
 async function staticAssetResponse(request) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache:'no-cache' });
     if (response && response.ok && response.type === 'basic') {
       const cache = await caches.open(CACHE);
       await cache.put(request, response.clone());
@@ -55,7 +55,7 @@ async function staticAssetResponse(request) {
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(SHELL))
+      .then(cache => cache.addAll(SHELL.map(path => new Request(path, { cache:'reload' }))))
       .then(() => self.skipWaiting())
   );
 });

@@ -57,7 +57,7 @@ test('public homepage links to the one canonical authenticated app', async () =>
 test('canonical app entry uses only the app-local application tree', async () => {
   const appIndex = await readFile(new URL('app/index.html', rootUrl), 'utf8');
   assert.match(appIndex, /src="js\/config\/firebase-config\.js"/);
-  assert.match(appIndex, /src="js\/app\.js"/);
+  assert.match(appIndex, /src="js\/app\.js(?:\?v=\d+)?"/);
   assert.doesNotMatch(appIndex, /\.\.\/app\.js/);
   assert.doesNotMatch(appIndex, /tefsen-web-signup-like-fix/);
 });

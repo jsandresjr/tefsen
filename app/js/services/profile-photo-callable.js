@@ -2,6 +2,8 @@ import { firebaseApp } from '../firebase-client.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
 
 import { validatePhotoSource } from './profile-photo-policy.mjs';
+// Earlier cached data-service modules import the validator here.
+export { validatePhotoSource };
 
 function readDataUrl(blob) {
   return new Promise((resolve,reject)=>{
