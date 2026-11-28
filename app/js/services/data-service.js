@@ -1,19 +1,20 @@
-import { auth, db, storage } from '../firebase-client.js';
+import { appCheck, auth, db, storage } from '../firebase-client.js';
 import { preparePhotoBase64, updateProfilePhoto } from './profile-photo-callable.js';
-import { validatePhotoSource } from './profile-photo-policy.mjs';
 import { publishCommunityReply, removeCommunityPost } from './community-write-service.js';
 import { SCHEMA, FIELD_ALIASES } from '../config/schema.js';
 import { pick, uid, timestampToDate } from '../utils.js';
 import { DEMO_USERS, DEMO_POSTS, DEMO_COMMENTS } from './demo-data.js';
 import { isPublicProfileActivity, projectPublicUser, resolveProfilePhotoForUpdate, validatePublicProfileDraft } from './public-profile-service.js';
-import { buildPublicProfileRecord, normalizePublicProfileRecord } from './public-profile-record-service.js';
+import { buildPublicProfileRecord, normalizePublicProfileRecord } from './public-profile-record-service.js?v=80';
 import { validateSuccessStoryDraft } from './success-story-service.js';
 import { validateJourneyStoryDraft } from './journey-story-service.js';
 import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js';
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
 import { watchFollowingPosts } from './following-feed.mjs';
+import { readAndroidProfile } from './legacy-profile-read.mjs';
+import { getToken } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app-check.js';
 import {
-  collection, doc, setDoc, getDoc, getDocFromServer, getDocs, deleteDoc, updateDoc, writeBatch,
+  collection, doc, setDoc, getDoc, getDocFromServer, getDocs, deleteDoc, updateDoc,
   onSnapshot, query, where, limit, serverTimestamp, documentId
 } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js';
@@ -330,7 +331,7 @@ export function normalizeUser(raw = {}, id = '') {
     id: id || raw.id || raw.uid || '',
     uid: raw.uid || id || raw.id || '',
     fullName: pick(raw, FIELD_ALIASES.userName, 'Tefsen User'),
-    photoUrl: pick(raw, FIELD_ALIASES.userPhoto, ''),
+    photoUrl: raw.profilePhotoRemoved === true ? '' : pick(raw, FIELD_ALIASES.userPhoto, ''),
     role: normalizeRoleValue(pick(raw, FIELD_ALIASES.userRole, 'student')),
     verified: toBoolean(pick(raw, FIELD_ALIASES.userVerified, false)),
     subscriptionActive: subscription.active,
@@ -427,14 +428,15 @@ export function normalizePost(raw = {}, id = '') {
 }
 
 async function enrichPostAuthor(mode, post) {
-  if (!post?.authorId) return post;
+  const authorId = post?.firebaseUid || post?.authorId;
+  if (!authorId) return post;
   try {
-    const user = await getUserById(mode, post.authorId);
+    const user = await getUserById(mode, authorId);
     if (!user) return post;
     return {
       ...post,
       authorName: user.fullName || post.authorName,
-      authorPhotoUrl: user.photoUrl || post.authorPhotoUrl,
+      authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || post.authorPhotoUrl,
       role: user.role || post.role,
       verified: Boolean(user.verified || post.verified)
     };
@@ -448,7 +450,7 @@ async function enrichPostAuthors(mode, posts = []) {
 }
 
 async function enrichAuthorRecord(mode, item = {}) {
-  const authorId = String(item.authorId || item.userId || item.uid || '');
+  const authorId = String(item.firebaseUid || item.authorId || item.userId || item.uid || '');
   if (!authorId) return item;
   try {
     const user = await getUserById(mode, authorId);
@@ -457,7 +459,7 @@ async function enrichAuthorRecord(mode, item = {}) {
       ...item,
       authorId,
       authorName: user.fullName || item.authorName || item.userName,
-      authorPhotoUrl: user.photoUrl || item.authorPhotoUrl || item.profileImageUrl,
+      authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || item.authorPhotoUrl || item.profileImageUrl,
       authorRole: user.role || item.authorRole || item.role,
       role: user.role || item.role || item.authorRole,
       authorVerified: Boolean(user.verified || item.authorVerified || item.verified),
@@ -471,24 +473,45 @@ async function enrichAuthorRecord(mode, item = {}) {
 let demoPosts = [...DEMO_POSTS];
 let demoComments = structuredClone(DEMO_COMMENTS);
 
-export async function getUserById(mode, userId) {
+export async function getUserById(mode, userId, { fresh = false } = {}) {
   if (!userId) return null;
-  const key = `${mode}:${userId}`;
-  if (userProfileCache.has(key)) return userProfileCache.get(key);
+  const reader = auth?.currentUser;
+  const key = `${mode}:${reader?.uid || ''}:${userId}`;
+  const cached = userProfileCache.get(key);
+  if (cached && !fresh && cached.expiresAt > Date.now()) return cached.request;
 
   if (mode === 'demo') {
     const user = DEMO_USERS.find(row => row.uid === userId || row.id === userId);
     const normalized = user ? projectPublicUser(normalizeUser(user, userId), userId) : null;
-    if (normalized) userProfileCache.set(key, normalized);
     return normalized;
   }
 
-  const snap = await getDoc(publicProfileDocument(userId));
-  const normalized = snap.exists()
-    ? projectPublicUser(normalizePublicProfileRecord(snap.data(), snap.id), snap.id)
-    : null;
-  if (normalized) userProfileCache.set(key, normalized);
-  return normalized;
+  if (!reader) return null;
+  const request = (async () => {
+    try {
+      const [idToken, appCheckToken] = await Promise.all([
+        reader.getIdToken(), appCheck ? getToken(appCheck).then(result => result.token).catch(() => '') : ''
+      ]);
+      if (auth.currentUser !== reader) return null;
+      const raw = await readAndroidProfile(auth.app.options.projectId, userId, idToken, appCheckToken);
+      if (auth.currentUser !== reader) return null;
+      if (raw) {
+        const normalized = normalizeUser(raw, userId);
+        const display = buildPublicProfileRecord(userId, normalized);
+        return { ...projectPublicUser({ ...display, role: normalized.role, verified: normalized.verified }, userId),
+          profilePhotoRemoved: raw.profilePhotoRemoved === true };
+      }
+    } catch {
+      // Some deployments serve display fields through a dedicated public collection.
+    }
+    if (auth.currentUser !== reader) return null;
+    const snap = await getDoc(publicProfileDocument(userId)).catch(() => null);
+    return auth.currentUser === reader && snap?.exists()
+      ? projectPublicUser(normalizePublicProfileRecord(snap.data(), snap.id), snap.id)
+      : null;
+  })();
+  userProfileCache.set(key, { request, expiresAt: Date.now() + 30000 });
+  return request;
 }
 
 export async function getProfile(mode, user) {
@@ -505,9 +528,24 @@ export async function getProfile(mode, user) {
     profileImageUrl: user.photoURL || '',
     role: 'student'
   };
-  const profile=normalizeUser(snap.exists() ? { ...fallback, ...snap.data() } : fallback, user.uid);
-  await syncOwnPublicProfile(mode,user.uid,profile);
+  const raw = snap.exists() ? snap.data() : {};
+  const profile = normalizeUser({ ...fallback, ...raw, ...ownerPhotoFields(raw, user.photoURL) }, user.uid);
+  void syncOwnPublicProfile(mode,user.uid,profile);
   return profile;
+}
+
+function ownerPhotoFields(raw, authPhoto) {
+  const profilePhotoRemoved = raw.profilePhotoRemoved === true;
+  const photoUrl = profilePhotoRemoved ? '' : pick(raw, FIELD_ALIASES.userPhoto, '') || resolveProfilePhotoForUpdate(raw, authPhoto);
+  return { photoUrl, profileImageUrl: photoUrl, profilePhotoRemoved };
+}
+
+export function watchOwnProfilePhoto(mode, user, onChange) {
+  if (mode === 'demo') return () => {};
+  return onSnapshot(doc(db, C.users, user.uid), { includeMetadataChanges: true }, snapshot => {
+    if (!snapshot.exists() || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    onChange(ownerPhotoFields(snapshot.data(), user.photoURL));
+  }, () => {});
 }
 
 export function subscribePosts(mode, callback, errorCallback = console.error) {
@@ -557,12 +595,19 @@ function subscribeFollowerOnlyPosts(mode, authorId, onChange, onError) {
 
   const posts = query(collection(db, C.posts), where('firebaseUid', '==', authorId),
     where('status', '==', 'published'), where('visibility', '==', 'followers'));
+  let revision = 0;
   return onSnapshot(posts, { includeMetadataChanges: true }, snapshot => {
-    if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
-      onChange(snapshot.docs.map(row => normalizePost(row.data(), row.id))
-        .filter(post => !post.hidden && (!post.visibilityStatus || post.visibilityStatus === 'VISIBLE')));
-    }
-  }, onError);
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    const version = ++revision;
+    const rows = snapshot.docs.map(row => normalizePost(row.data(), row.id))
+      .filter(post => !post.hidden && (!post.visibilityStatus || post.visibilityStatus === 'VISIBLE'));
+    onChange(rows);
+    void enrichPostAuthors(mode, rows).then(enriched => {
+      if (version === revision && enriched.some((post, index) => post.authorPhotoUrl !== rows[index].authorPhotoUrl)) {
+        onChange(enriched);
+      }
+    });
+  }, error => { revision++; onError(error); });
 }
 
 export function subscribeFollowingFeed(mode, userId, onChange, onError) {
@@ -1253,66 +1298,61 @@ export async function updateUserProfile(mode, userId, data) {
     const { profileImageFile } = data;
     Object.assign(existing, { fullName, displayName:fullName, username, bio });
     if (profileImageFile instanceof File && profileImageFile.size) {
-      existing.profileImageUrl = URL.createObjectURL(profileImageFile);
+      existing.profileImageUrl = `data:image/jpeg;base64,${await preparePhotoBase64(profileImageFile)}`;
       existing.photoURL = existing.profileImageUrl;
+      existing.profilePhotoRemoved = false;
     }
     return normalizeUser(existing, userId);
   }
 
   const userRef = doc(db, C.users, userId);
+  const account = auth?.currentUser;
+  if (account?.uid !== userId) throw new Error('Sign in again to update your profile.');
   const snap = await getDoc(userRef);
   if (!snap.exists()) throw new Error('Account profile is unavailable. Sign out and sign in again to restore it.');
   const current = snap.data();
-  const currentAuthUser = auth?.currentUser;
-  let profileImageUrl = resolveProfilePhotoForUpdate(current, currentAuthUser?.photoURL || '');
-
   const photoFile = data.profileImageFile instanceof File && data.profileImageFile.size
     ? data.profileImageFile
     : null;
-  if (photoFile) {
-    validatePhotoSource(photoFile);
-    // Never upload directly to Storage: monthly count and permissions belong
-    // to the existing us-central1 callable, shared with Android.
-    const imageBase64=await preparePhotoBase64(photoFile);
-    const response=await updateProfilePhoto('upload',imageBase64);
-    profileImageUrl=String(response.profileImageUrl||'');
-    if(!profileImageUrl)throw new Error('The photo service did not return an image URL.');
+  const imageBase64 = photoFile ? await preparePhotoBase64(photoFile) : '';
+  const currentProfile = normalizeUser(current, userId);
+  const details = {};
+  if (fullName !== currentProfile.fullName) Object.assign(details, { fullName, displayName: fullName });
+  if (username !== currentProfile.username) details.username = username;
+  if (bio !== currentProfile.bio) details.bio = bio;
+  if (auth?.currentUser?.uid !== userId) throw new Error('Sign in again to update your profile.');
+  if (Object.keys(details).length) await updateDoc(userRef, { ...details, updatedAt: serverTimestamp() });
+
+  let photo = {};
+  if (imageBase64) {
+    if (auth?.currentUser?.uid !== userId) throw new Error('Sign in again to update your photo.');
+    const response = await updateProfilePhoto('upload', imageBase64);
+    if (!response.profileImageUrl) throw new Error('The photo service did not return an image URL.');
+    photo = { profileImageUrl: response.profileImageUrl, photoURL: null, profilePhotoRemoved: false };
   }
-
-  const payload = {
-    fullName,
-    displayName: fullName,
-    username,
-    bio,
-    profileImageUrl,
-    photoURL: profileImageUrl,
-    updatedAt: serverTimestamp()
-  };
-
-  const batch=writeBatch(db);
-  batch.set(userRef,payload,{ merge:true });
-  batch.set(
-    publicProfileDocument(userId),
-    publicProfileWritePayload(userId,{ ...current, ...payload }),
-    { merge:true }
-  );
-  await batch.commit();
-  userProfileCache.delete(`${mode}:${userId}`);
-  return normalizeUser({ ...current, ...payload }, userId);
+  const updated = { ...current, ...details, ...photo };
+  const profile = normalizeUser({ ...updated, ...ownerPhotoFields(updated, account.photoURL) }, userId);
+  userProfileCache.delete(`${mode}:${userId}:${userId}`);
+  void syncOwnPublicProfile(mode, userId, profile);
+  return profile;
 }
 
 export async function removeProfilePhoto(mode,userId) {
   if(!userId)throw new Error('Missing user ID.');
   if(mode==='demo'){
     const existing=DEMO_USERS.find(row=>row.uid===userId||row.id===userId);
-    if(existing){existing.profileImageUrl='';existing.photoURL='';existing.photoUrl='';}
+    if(existing){existing.profileImageUrl='';existing.photoURL='';existing.photoUrl='';existing.profilePhotoRemoved=true;}
     return existing?normalizeUser(existing,userId):null;
   }
+  if (auth?.currentUser?.uid !== userId) throw new Error('Sign in again to remove your photo.');
   const result=await updateProfilePhoto('remove');
-  userProfileCache.delete(`${mode}:${userId}`);
-  const currentSnap=await getDoc(doc(db,C.users,userId));
-  const data=currentSnap.exists()?currentSnap.data():{};
-  return normalizeUser({...data,profileImageUrl:String(result.profileImageUrl||''),photoURL:String(result.profileImageUrl||'')},userId);
+  userProfileCache.delete(`${mode}:${userId}:${userId}`);
+  const currentSnap = await getDoc(doc(db, C.users, userId)).catch(() => null);
+  const photo = { profileImageUrl: String(result.profileImageUrl || ''), photoURL: null, photoUrl: '', profilePhotoRemoved: true };
+  if (!currentSnap?.exists()) return photo;
+  const profile = normalizeUser({ ...currentSnap.data(), ...photo }, userId);
+  void syncOwnPublicProfile(mode, userId, profile);
+  return profile;
 }
 
 

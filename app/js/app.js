@@ -6,13 +6,13 @@ import { publishCommunityPost } from './services/community-write-service.js';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus } from './services/auth-service.js';
 import {
-  getProfile, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
+  getProfile, watchOwnProfilePhoto, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
   subscribeComments, addComment, getNotifications, getNotificationReadIds, getSyncedNotificationReadIds, markNotificationRead, markNotificationsRead,
   getUserSettings, saveUserSettings,
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=79';
+} from './services/data-service.js?v=80';
 import { getOpportunities, getOpportunityById, getOpportunitySearchCorpus } from './services/opportunity-service.js';
 import { getStudentPassport, saveStudentPassport, studentPassportCompleteness, studentPassportCompletionDetails, validateStudentPassportInput, studentPassportOnboardingProgress, shouldShowPassportOnboarding, emptyStudentPassport } from './services/student-passport-service.js';
 import { evaluateEligibility, scoreOpportunityMatch } from './services/eligibility-engine.js';
@@ -199,6 +199,7 @@ const modalAccessibilityObserver = new MutationObserver(() => {
 modalAccessibilityObserver.observe(modalRoot,{ childList:true });
 let stopAuth = null;
 let stopPosts = null;
+let stopOwnPhoto = null;
 let stopFollowing = null;
 let followingFeed = null;
 let followingFailed = false;
@@ -262,10 +263,13 @@ const navItems = [
   ['settings', 'Settings', 'settings']
 ];
 
+function avatarPhoto(user) {
+  return user?.profilePhotoRemoved === true ? '' : safeUrl(user?.photoUrl || user?.profileImageUrl || user?.photoURL || user?.authorPhotoUrl || '');
+}
+
 function avatar(user, size = '', extra = '') {
   const name = user?.fullName || user?.displayName || user?.authorName || 'Tefsen User';
-  const photo = user?.photoUrl || user?.profileImageUrl || user?.photoURL || user?.authorPhotoUrl || '';
-  const safePhoto = safeUrl(photo);
+  const safePhoto = avatarPhoto(user);
   const cls = `avatar ${size} ${extra} ${safePhoto ? 'has-photo' : ''}`.trim();
   const fallback = `<span class="avatar-fallback" aria-hidden="true">${escapeHTML(initials(name))}</span>`;
   return `<div class="${cls}" aria-label="${escapeHTML(name)}">${fallback}${safePhoto ? `<img class="protected-avatar-image" src="${safePhoto}" alt="${escapeHTML(name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false">` : ''}</div>`;
@@ -332,6 +336,7 @@ async function handleAuthChange(user) {
   if (previousUser && previousUser.uid !== user?.uid) modalRoot.innerHTML = '';
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
+  stopOwnPhoto?.();stopOwnPhoto=null;
   stopFollowing?.();stopFollowing=null;
   followingFeed=null;
   followingFailed=false;
@@ -365,6 +370,14 @@ async function handleAuthChange(user) {
     },user.uid));
     if(state.user?.uid!==userId)return;
     setState({profile});
+    stopOwnPhoto = watchOwnProfilePhoto(state.mode, user, photo => {
+      if (state.user?.uid !== userId || (state.profile?.photoUrl === photo.photoUrl &&
+        Boolean(state.profile?.profilePhotoRemoved) === photo.profilePhotoRemoved)) return;
+      setState({ profile: { ...state.profile, ...photo }, posts: state.posts.map(post =>
+        postBelongsToUser(post, userId) ? { ...post, authorPhotoUrl: photo.photoUrl } : post) });
+      const [route, profileId] = routeParts();
+      if (route === 'home' || (route === 'profile' && (!profileId || profileId === userId))) renderRoute();
+    });
     // Auth + essential profile are sufficient to render. Other account calls
     // are optional and must never leave the app on a perpetual spinner.
     if (['sign-in', 'join'].includes(currentRoute())) {
@@ -627,7 +640,7 @@ function postBelongsToUser(post, userId) {
   const target = String(userId || '').trim();
   if (!target) return false;
   const ids = [
-    post?.authorId, post?.userId, post?.uid, post?.ownerId,
+    post?.authorId, post?.firebaseUid, post?.userId, post?.uid, post?.ownerId,
     post?.createdBy, post?.authorUid, post?.user?.uid, post?.author?.uid
   ].map(value => String(value || '').trim()).filter(Boolean);
   return ids.includes(target);
@@ -677,12 +690,13 @@ function postCard(post) {
   const heading = body ? communityPostTitle(title, body) : '';
   const published = timestampToDate(post.createdAt);
   const followersOnly = post.visibility === 'followers';
+  const authorRoute = `profile/${encodeURIComponent(post.firebaseUid || post.authorId || '')}`;
   const handle = String(post.authorUsername || '').replace(/^@/, '');
   return `<article class="panel post-card social-post-card" data-post-id="${escapeHTML(post.id)}">
     <header class="post-head">
-      <button class="social-avatar-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
+      <button class="social-avatar-button" type="button" data-route="${authorRoute}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
       <div class="post-head-main">
-        <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}</b></button>
+        <button class="user-name-link" type="button" data-route="${authorRoute}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}</b></button>
         <small>${followersOnly ? `${icon('lock', 13)} Followers only · ` : post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${escapeHTML(published?.toLocaleDateString(undefined, { dateStyle: 'medium' }) || 'Date unavailable')}</small>
       </div>
       <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="Post options">${icon('more',20)}</button>
@@ -3597,7 +3611,7 @@ async function renderProfile(userId = '') {
   const currentUserId = state.user.uid;
   let profile = state.profile;
   if (userId && userId !== currentUserId) {
-    profile = await getUserById(state.mode,userId).catch(()=>null);
+    profile = await getUserById(state.mode,userId,{ fresh: true }).catch(()=>null);
     if (state.user?.uid !== currentUserId || currentRoute() !== 'profile' || routeParts()[1] !== userId) return;
     profile ||= {uid:userId,fullName:'Tefsen User',role:'Student'};
   }
@@ -4245,7 +4259,7 @@ function openDeletePostModal(postId) {
 
 function openEditProfile() {
   const p = state.profile || {};
-  const hasPhoto = Boolean(safeUrl(p.photoUrl || p.profileImageUrl || p.photoURL || ''));
+  const hasPhoto = Boolean(avatarPhoto(p));
   modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop>
     <section class="modal v4-profile-modal profile13-editor-modal" role="dialog" aria-modal="true" aria-labelledby="edit-profile-title">
       <header class="modal-head"><div><span class="profile13-modal-kicker">PUBLIC PROFILE</span><h2 id="edit-profile-title">Edit how students see you</h2></div><button class="close-btn" data-close-modal aria-label="Close">${icon('close',19)}</button></header>
@@ -5236,6 +5250,7 @@ async function handleProfileSave(form) {
 
   const submit = form.querySelector('button[type="submit"]');
   const selectedPhoto = fd.get('profileImage');
+  const userId = state.user.uid;
   if(form.dataset.photoCropBusy==='true'){
     toast('Wait for the photo preview to finish loading.','error');return;
   }
@@ -5245,14 +5260,15 @@ async function handleProfileSave(form) {
         ? (form.__avatarCrop ? await form.__avatarCrop.toFile() : null) : null;
       if(selectedPhoto instanceof File && selectedPhoto.size && !outputPhoto)
         throw new Error('Crop the selected image before saving.');
-      const profile = await updateUserProfile(state.mode, state.user.uid, {
+      const profile = await updateUserProfile(state.mode, userId, {
         fullName:draft.fullName,
         username:draft.username,
         bio:draft.bio,
         profileImageFile:outputPhoto
       });
+      if (state.user?.uid !== userId) return;
       state.profile = { ...state.profile, ...profile };
-      state.posts = state.posts.map(post => post.authorId === state.user.uid
+      state.posts = state.posts.map(post => postBelongsToUser(post, userId)
         ? { ...post, authorName:profile.fullName, authorPhotoUrl:profile.photoUrl || '' }
         : post);
       form.__avatarCrop?.dispose?.();
@@ -5266,9 +5282,11 @@ async function handleProfileSave(form) {
 }
 
 async function handleProfilePhotoRemove(button) {
+  const userId = state.user.uid;
   await withButton(button, async () => {
     try {
-      const profile = await removeProfilePhoto(state.mode, state.user.uid);
+      const profile = await removeProfilePhoto(state.mode, userId);
+      if (state.user?.uid !== userId) return;
       state.profile = {
         ...state.profile,
         ...(profile || {}),
@@ -5276,7 +5294,7 @@ async function handleProfilePhotoRemove(button) {
         profileImageUrl: '',
         photoURL: ''
       };
-      state.posts = state.posts.map(post => post.authorId === state.user.uid
+      state.posts = state.posts.map(post => postBelongsToUser(post, userId)
         ? { ...post, authorPhotoUrl: '' }
         : post);
       modalRoot.innerHTML = '';

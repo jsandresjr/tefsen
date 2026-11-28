@@ -18,7 +18,7 @@ export function buildPublicProfileRecord(userId, source={}) {
   const uid=clean(userId || source.uid || source.id,180);
   if (!uid) throw new Error('Missing public profile owner.');
 
-  const profileImageUrl=clean(
+  const profileImageUrl=source.profilePhotoRemoved === true ? '' : clean(
     source.profileImageUrl || source.photoURL || source.photoUrl || '',
     1200
   );

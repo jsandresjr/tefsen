@@ -28,6 +28,14 @@ test('public profile record contains only intentional public identity fields', (
   assert.equal('verified' in record,false);
 });
 
+test('public mirror drops an old photo when an account explicitly removed it', () => {
+  const record = buildPublicProfileRecord('test-user', {
+    profileImageUrl: 'https://example.test/old.jpg', profilePhotoRemoved: true
+  });
+  assert.equal(record.profileImageUrl, '');
+  assert.equal(record.photoURL, '');
+});
+
 test('email-looking fallback names are never mirrored publicly', () => {
   const record=buildPublicProfileRecord('user-a',{
     fullName:'private@example.test',

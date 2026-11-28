@@ -15,8 +15,11 @@ function block(startNeedle,endNeedle){
   return data.slice(start,end);
 }
 
-test('other-user public lookup reads only public_profiles', () => {
+test('signed-in profile lookup uses the display-field reader with a public collection fallback', () => {
   const source=block('export async function getUserById','export async function getProfile');
+  assert.match(source,/if \(!reader\) return null/);
+  assert.match(source,/readAndroidProfile\(/);
+  assert.match(source,/buildPublicProfileRecord\(userId, normalized\)/);
   assert.match(source,/publicProfileDocument\(userId\)/);
   assert.doesNotMatch(source,/C\.users/);
 });
@@ -33,11 +36,12 @@ test('signed-in owner profile remains the only users document read path for acco
   assert.match(source,/syncOwnPublicProfile/);
 });
 
-test('profile writes mirror a stripped public record atomically', () => {
+test('profile details save independently from the trusted photo upload and optional public mirror', () => {
   const source=block('export async function updateUserProfile','export async function removeProfilePhoto');
-  assert.match(source,/writeBatch\(db\)/);
-  assert.match(source,/publicProfileWritePayload/);
-  assert.match(source,/publicProfileDocument\(userId\)/);
+  assert.match(source,/updateDoc\(userRef, \{ \.\.\.details, updatedAt: serverTimestamp\(\) \}\)/);
+  assert.doesNotMatch(source,/details\.(profileImageUrl|photoURL|profilePhotoRemoved)\s*=/);
+  assert.match(source,/await updateProfilePhoto\('upload', imageBase64\)/);
+  assert.match(source,/void syncOwnPublicProfile\(/);
 });
 
 test('email is no longer used to infer public username', () => {
