@@ -246,7 +246,7 @@ function resolveSubscription(raw = {}) {
   return {
     active: Boolean((direct || statusActive || notExpired) && (!expiresAt || notExpired)),
     status: status || (direct ? 'active' : ''),
-    plan: plan || ((direct || statusActive || notExpired) && (!expiresAt || notExpired) ? 'Subscribed Student' : 'Free Student'),
+    plan: plan || ((direct || statusActive || notExpired) && (!expiresAt || notExpired) ? 'Tefsen Plus' : 'Free'),
     expiresAt
   };
 }
@@ -270,7 +270,7 @@ export function getWebPostingPolicy(profile = {}, { admin = false } = {}) {
     return {
       subscribed: true,
       admin: false,
-      name: 'Subscribed Student',
+      name: 'Tefsen Plus',
       maxImagesPerPost: 2,
       maxTotalImageBytes: 6 * 1024 * 1024,
       dailyImagePosts: 6,
@@ -282,7 +282,7 @@ export function getWebPostingPolicy(profile = {}, { admin = false } = {}) {
   return {
     subscribed: false,
     admin: false,
-    name: 'Free Student',
+    name: 'Free',
     maxImagesPerPost: 1,
     maxTotalImageBytes: 2 * 1024 * 1024,
     dailyImagePosts: 2,
@@ -413,6 +413,7 @@ async function enrichPostAuthor(mode, post) {
     return {
       ...post,
       authorName: user.fullName || post.authorName,
+      authorUsername: user.username || post.authorUsername,
       authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || post.authorPhotoUrl,
       role: user.role || post.role,
       verified: Boolean(user.verified || post.verified)

@@ -1,4 +1,5 @@
 import { isPublicProfileActivity } from './public-profile-service.js';
+import { timestampToDate } from '../utils.js';
 
 /**
  * Shared, dependency-free helpers for the Tefsen text-first Web UI.
@@ -133,6 +134,22 @@ export function filterPosts(rows, query) {
   if(!term) return [];
   return (Array.isArray(rows)?rows:[])
     .filter(p=>[p.title,p.content,p.authorName].some(v=>normalizeSearch(v).includes(term)));
+}
+
+export const UNFILED_SAVED_FOLDER = '.';
+
+export function savedLibraryPosts(posts, folders, selected, query, oldestFirst) {
+  const term = normalizeSearch(query);
+  const folderIds = new Set(folders.map(folder => folder.id));
+  const matches = posts.filter(post => {
+    if (selected === UNFILED_SAVED_FOLDER && folderIds.has(post._folderId)) return false;
+    if (selected && selected !== UNFILED_SAVED_FOLDER && post._folderId !== selected) return false;
+    return !term || [post.title, post.content, post.authorName, post.authorUsername]
+      .some(value => normalizeSearch(value).includes(term));
+  });
+  const publication = post => timestampToDate(post.createdAt)?.getTime() || Number(post.createdAtMillis) || 0;
+  return matches.sort((a, b) => (oldestFirst ? publication(a) - publication(b) : publication(b) - publication(a)) ||
+    String(a.id).localeCompare(String(b.id)));
 }
 
 export function mergeSearchPublicPosts(...sources){

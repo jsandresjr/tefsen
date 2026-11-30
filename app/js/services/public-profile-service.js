@@ -34,7 +34,7 @@ export function validatePublicProfileDraft({
   }
 
   if(!user) {
-    warnings.push({code:'missing_username',message:'Add a public username so other students can recognize your profile more easily.'});
+    warnings.push({code:'missing_username',message:'Add a public username so people can find your profile.'});
   }
   if(!about) {
     warnings.push({code:'missing_bio',message:'A short public bio can explain what you study or what you contribute to the community.'});
@@ -84,8 +84,8 @@ export function buildPublicProfileModel({
   const identityPercent=Math.round((identityCompleted/identityChecks.length)*100);
 
   const fallbackBio=own
-    ? 'Add a short public bio so students understand your interests or what you contribute.'
-    : 'This student has not added a public bio yet.';
+    ? 'Add a short public bio to tell people about your interests.'
+    : 'This member has not added a public bio yet.';
 
   const capabilities=publicProfileCapabilities();
 

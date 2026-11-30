@@ -1,12 +1,12 @@
 import { initFirebase, appCheck, auth } from './firebase-client.js';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts} from './services/text-first-workflow.mjs?v=83';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=85';
 import { publishCommunityPost, setCommunityFollow, socialAction } from './services/community-write-service.js?v=83';
 import {
-  storedPollDraft, readPollDraft, validatePollDraft, pollEditorMarkup, pollMarkup,
+  storedPollDraft, readPollEditor, readPollDraft, validatePollDraft, pollEditorMarkup, pollMarkup,
   foldersMarkup, folderPickerMarkup, queueMentionSuggestions, insertMention
-} from './social-controls.js?v=83';
+} from './social-controls.js?v=85';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
@@ -16,7 +16,7 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=83';
+} from './services/data-service.js?v=85';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
 import { buildNotificationCenterModel } from './services/notification-service.js?v=83';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
@@ -26,7 +26,7 @@ import {
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js?v=82';
-import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=83';
+import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=85';
 import { brandMark, signalArtwork } from './signal-design.js';
 import { validPublicEntryId } from './services/public-feed-model.mjs';
 import { REPORT_REASONS, buildModerationQueue } from './services/moderation-model.js';
@@ -178,6 +178,7 @@ let followingFeed = null;
 let followingFailed = false;
 let stopComments = null;
 let stopPostAvailability = null;
+let pollDeadlineTimer;
 let followerThread = null;
 let postDetailVersion = 0;
 let reactionState = { saved: new Set(), liked: new Set() };
@@ -186,6 +187,10 @@ let replyTarget = null;
 let activeThreadTools = null;
 let savedFolders = [];
 let activeSavedFolder = null;
+let savedLibrarySource = [];
+let savedSearch = '';
+let savedOldestFirst = false;
+let savedRenderVersion = 0;
 const likeRequests = new Set();
 const replyRequests = new Set();
 let adminCapability = false;
@@ -221,18 +226,21 @@ function avatar(user, size = '', extra = '') {
   return `<div class="${cls}" aria-label="${escapeHTML(name)}">${fallback}${safePhoto ? `<img class="protected-avatar-image" src="${safePhoto}" alt="${escapeHTML(name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false">` : ''}</div>`;
 }
 
-function rolePill(role = 'Student') {
-  return `<span class="role-pill ${roleClass(role)}">${escapeHTML(normalizeRole(role))}</span>`;
+function rolePill(role) {
+  const label = String(role || '').toLowerCase();
+  if (label !== 'admin' && label !== 'mentor') return '';
+  const title = label === 'admin' ? 'Admin' : 'Mentor';
+  return `<span class="role-pill ${roleClass(title)}">${title}</span> &nbsp; `;
 }
 
-function verifiedMark(value, role = 'Student') {
+function verifiedMark(value, role) {
   const active = value === true || value === 1 || ['true', '1', 'yes', 'verified'].includes(String(value || '').trim().toLowerCase());
   if (!active) return '';
-  const normalized = normalizeRole(role || 'Student');
+  const normalized = normalizeRole(role);
   const lower = normalized.toLowerCase();
   const isUniversity = lower.includes('university') || /(^|\s)uni(\s|$)/.test(lower) || lower.includes('campus student');
   const tone = lower.includes('admin') ? 'admin' : isUniversity ? 'university' : 'student';
-  const label = lower.includes('admin') ? 'Admin verified' : isUniversity ? 'University student verified' : 'Student verified';
+  const label = lower.includes('admin') ? 'Admin verified' : 'Verified member';
   return `<span class="verified-badge verified-${tone}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path class="verified-badge-fill" d="M12 2.3l2.2 1.5 2.7-.2 1.1 2.5 2.4 1.3-.5 2.7 1.5 2.2-1.5 2.2.5 2.7-2.4 1.3-1.1 2.5-2.7-.2L12 21.7l-2.2-1.5-2.7.2L6 17.9l-2.4-1.3.5-2.7L2.6 12l1.5-2.2-.5-2.7L6 5.8l1.1-2.5 2.7.2L12 2.3Z"/><path class="verified-badge-check" d="m8.1 12.2 2.4 2.4 5.4-5.5"/></svg></span>`;
 }
 
@@ -296,6 +304,10 @@ async function handleAuthChange(user) {
   replyTarget = null;
   savedFolders = [];
   activeSavedFolder = null;
+  savedLibrarySource = [];
+  savedSearch = '';
+  savedOldestFirst = false;
+  savedRenderVersion++;
   currentUserSettings=readSettingsCache(user?.uid || 'guest');
   applyRuntimeSettings(currentUserSettings);
   setState({user,profile:null,posts:[],notifications:[],unreadCount:0,activeFeedTab:'recent'});
@@ -511,6 +523,10 @@ function demoBanner() {
   return `<div class="demo-banner"><span><b>Interface preview mode.</b> Add your Firebase Web config to sync real Tefsen accounts and data.</span><a href="#" data-demo-info>View setup</a></div>`;
 }
 
+function unreadBadgeMarkup() {
+  return state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : '';
+}
+
 function renderShell(content, options = {}) {
   const route = currentRoute();
   const showProfileActive = route === 'saved' || (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
@@ -535,7 +551,7 @@ function renderShell(content, options = {}) {
       <nav class="mobile-bottom social-mobile-nav" aria-label="Main navigation">
         <div class="social-dock">
           <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="Home" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>Home</span></button>
-          <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="Alerts" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>Alerts</span>${state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : ''}</button>
+          <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="Alerts" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>Alerts</span>${unreadBadgeMarkup()}</button>
           <button class="${showProfileActive ? 'active' : ''}" type="button" data-route="profile" aria-label="Profile" ${showProfileActive ? 'aria-current="page"' : ''}>${icon('user',22)}<span>Profile</span></button>
         </div>
         <button class="social-dock-post" type="button" data-action="compose" aria-label="Create post">${icon('plus',18)}<span>Post</span></button>
@@ -657,29 +673,71 @@ async function renderHome() {
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
 }
+function drawSavedLibraryResults() {
+  const list = root.querySelector('[data-saved-results]');
+  if (!list) return;
+  const posts = savedLibraryPosts(savedLibrarySource, savedFolders, activeSavedFolder, savedSearch, savedOldestFirst);
+  const count = root.querySelector('[data-saved-count]');
+  count.textContent = `${posts.length} ${posts.length === 1 ? 'bookmark' : 'bookmarks'}`;
+  const actions = root.querySelector('[data-folder-actions]');
+  if (actions) actions.hidden = !savedFolders.some(folder => folder.id === activeSavedFolder);
+  if (posts.length) {
+    list.innerHTML = posts.map(post => `<div>${postCard(post)}${folderPickerMarkup(post, savedFolders)}</div>`).join('');
+  } else if (savedSearch.trim()) {
+    list.innerHTML = emptyState('search', 'No matching posts', 'Try another keyword, name, or @username.');
+  } else if (activeSavedFolder === UNFILED_SAVED_FOLDER) {
+    list.innerHTML = emptyState('bookmark', 'No unfiled posts', 'New bookmarks appear here until you move them to a folder.');
+  } else if (activeSavedFolder) {
+    list.innerHTML = emptyState('bookmark', 'This folder is empty', 'Move a saved post into this folder to see it here.');
+  } else {
+    list.innerHTML = emptyState('bookmark', 'No saved posts yet', 'Save posts to find them again here.');
+  }
+  normalizeRenderedAccessibility(list);
+}
+
 async function renderSavedCommunity() {
   const viewer = state.user.uid;
-  renderShell('<div class="social-section-heading"><h1>Saved posts</h1></div><section class="social-empty">Loading saved posts…</section>',{right:false});
+  const version = ++savedRenderVersion;
+  const isCurrent = () => savedRenderVersion === version && state.user?.uid === viewer && currentRoute() === 'saved';
+  if (root.querySelector('[data-saved-library]')?.dataset.savedLibrary !== viewer) {
+    renderShell('<div class="social-section-heading"><h1>Saved posts</h1></div><section class="social-empty">Loading saved posts…</section>', {right:false});
+  }
   try {
     const [loaded, folders] = await Promise.all([
       getSavedCommunityPosts(state.mode, viewer, [...state.posts, ...(followingFeed?.posts || [])]),
       state.mode === 'firebase' ? socialAction(viewer, 'folderList').catch(() => null) : null
     ]);
-    if (state.user?.uid !== viewer || currentRoute() !== 'saved') return;
+    if (!isCurrent()) return;
     reactionState.saved=new Set(loaded.savedIds||[]);
     savedFolders = folders?.folders || [];
-    if (!savedFolders.some(folder => folder.id === activeSavedFolder)) activeSavedFolder = null;
-    const posts = (loaded.posts || []).filter(post => !activeSavedFolder || post._folderId === activeSavedFolder);
+    savedLibrarySource = loaded.posts || [];
+    if (!folders || (activeSavedFolder !== UNFILED_SAVED_FOLDER && !savedFolders.some(folder => folder.id === activeSavedFolder))) {
+      activeSavedFolder = null;
+    }
     const controls = folders ? foldersMarkup(savedFolders, activeSavedFolder) : state.mode === 'firebase'
       ? '<button class="social-secondary" type="button" data-retry-folders>Retry loading folders</button>' : '';
-    renderShell(`${demoBanner()}<section class="social-saved"><div class="social-section-heading"><h1>Saved posts</h1></div>
-      ${profileTabs('saved')}${controls}<div class="social-feed-list">
-      ${posts.length ? posts.map(post => `<div>${postCard(post)}${folderPickerMarkup(post, savedFolders)}</div>`).join('')
-        : emptyState('bookmark', activeSavedFolder ? 'This folder is empty' : 'No saved posts yet', 'Save posts to find them again here.')}
-      </div></section>`, { right: false });
+    if (!root.querySelector('[data-saved-library]')) {
+      renderShell(`${demoBanner()}<section class="social-saved" data-saved-library="${escapeHTML(viewer)}">
+        <div class="social-section-heading"><h1>Saved posts</h1></div>${profileTabs('saved')}
+        <div class="social-folder-controls">
+          <label>Search your library <input class="input" type="search" data-saved-search value="${escapeHTML(savedSearch)}" placeholder="Post text, name or @username"></label>
+          <label>Sort by <select class="select" data-saved-sort>
+            <option value="newest" ${savedOldestFirst ? '' : 'selected'}>Newest posts</option>
+            <option value="oldest" ${savedOldestFirst ? 'selected' : ''}>Oldest posts</option>
+          </select></label>
+        </div>
+        <div data-saved-folder-controls></div><p class="social-subtle" data-saved-count role="status"></p>
+        <div class="social-feed-list" data-saved-results></div></section>`, {right:false});
+    } else {
+      const alerts = root.querySelector('.social-mobile-nav [data-route="notifications"]');
+      alerts?.querySelector('small')?.remove();
+      alerts?.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
+    }
+    root.querySelector('[data-saved-folder-controls]').innerHTML = controls;
+    drawSavedLibraryResults();
   } catch(error) {
     console.error(error);
-    if (state.user?.uid === viewer && currentRoute() === 'saved') {
+    if (isCurrent()) {
       renderShell('<section class="social-empty"><h2>Saved posts unavailable</h2><button class="social-secondary" type="button" data-retry-folders>Retry</button></section>',{right:false});
     }
   }
@@ -693,7 +751,7 @@ function openSavedFolderDialog(action) {
   modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal">
     <header class="modal-head"><h2>${title}</h2><button class="close-btn" type="button" data-close-modal aria-label="Close">${icon('close',19)}</button></header>
     <div class="modal-body"><form class="form-grid" data-folder-form="${action}" data-folder-id="${escapeHTML(folder?.id || '')}">
-    ${removing ? '<p>Posts in this folder will stay in All saved posts.</p>' : `<label>Folder name
+    ${removing ? '<p>Posts in this folder will move to Unfiled and stay saved.</p>' : `<label>Folder name
       <input class="input" name="name" maxlength="40" required value="${escapeHTML(action === 'folderRename' ? folder.name : '')}"></label>`}
     <p class="form-error" data-folder-error></p><button class="btn ${removing ? 'btn-danger' : 'btn-primary'}" type="submit">${removing ? 'Delete folder' : 'Save'}</button>
     </form></div></section></div>`;
@@ -726,6 +784,7 @@ function emptyState(ic, title, text) {
 
 function leavePostDetail() {
   postDetailVersion++;
+  clearTimeout(pollDeadlineTimer);
   activeThreadTools = null;
   followerThread = null;
   stopPostAvailability?.(); stopPostAvailability = null;
@@ -738,8 +797,16 @@ async function renderPostDetail(postId, focusReplyId = '') {
   const userId = state.user?.uid;
   const isCurrent = () => postDetailVersion === version && state.user?.uid === userId &&
     currentRoute() === 'post' && routeParts()[1] === postId;
+  function focusedReply() {
+    const field = document.activeElement;
+    if (field?.tagName !== 'TEXTAREA' || field.form?.dataset.commentForm !== postId ||
+        field.form.dataset.commentOwner !== userId) return null;
+    return { value: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
+  }
+  let replyFocusBeforeLoad;
   let post = state.posts.find(p => p.id === postId);
   if (!post) {
+    replyFocusBeforeLoad = focusedReply();
     renderShell(`<div class="loading-card"></div>`);
     post = await getPost(state.mode, postId, { requireServer: true }).catch(() => null);
   }
@@ -772,6 +839,21 @@ async function renderPostDetail(postId, focusReplyId = '') {
   const own = ownsPost(post, userId);
   const tools = { thread: null, pinned: false, busy: false, error: '' };
   let highlighted = false;
+  function renderPoll() {
+    if (!isCurrent()) return;
+    const region = root.querySelector('[data-thread-poll]');
+    if (!region) return;
+    const poll = tools.thread?.poll;
+    const hadFocus = region.contains(document.activeElement);
+    const now = Date.now();
+    region.innerHTML = pollMarkup(poll, now);
+    if (hadFocus) {
+      (region.querySelector('[data-thread-action="refresh-poll"]') || region.querySelector('h2'))?.focus({ preventScroll: true });
+    }
+    clearTimeout(pollDeadlineTimer);
+    const remaining = poll?.closesAtMillis - now;
+    if (!poll?.closed && remaining > 0) pollDeadlineTimer = setTimeout(renderPoll, remaining);
+  }
   function focusReply(id) {
     const row = document.getElementById(`reply-${id}`);
     if (!row) return false;
@@ -802,6 +884,8 @@ async function renderPostDetail(postId, focusReplyId = '') {
     return { target, label: reply ? `Replying to ${reply.authorName || 'a member'} · ${reply.content.slice(0, 110)}` : 'Earlier reply unavailable' };
   };
   const draw = () => {
+    const replyFocus = focusedReply() || (document.activeElement === document.body ? replyFocusBeforeLoad : null);
+    replyFocusBeforeLoad = null;
     const liked = reactionState.liked.has(post.id), saved = reactionState.saved.has(post.id);
     const guestVisible = !followersOnly && post.guestPublic === true;
     const { target, label } = replyContext();
@@ -809,25 +893,32 @@ async function renderPostDetail(postId, focusReplyId = '') {
       <div class="signal-panel public-conversation">
       <div class="public-conversation-label">${signalArtwork()}${icon(followersOnly ? 'lock' : guestVisible ? 'globe' : 'message', 15)} ${followersOnly ? 'Followers only' : guestVisible ? 'Public post' : 'Original post'}</div>
       <article class="panel detail-card">
-        <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)} &nbsp; ${relativeTime(post.createdAt)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
+        <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)}${relativeTime(post.createdAt)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
         <div class="post-body">${heading ? `<h2>${escapeHTML(heading)}</h2>` : ''}<p>${nl2br(body || title)}</p></div>
         <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="Like post" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="Replies"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(currentComments.length || post.commentCount)}</span></button>${followersOnly ? '' : `<button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?'Saved':'Save'}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>Share</button>`}</footer>
       </article></div>
-      ${pollMarkup(tools.thread?.poll)}
+      <div data-thread-poll></div>
       ${tools.thread ? `<div class="social-thread-tools">
         <button class="social-secondary" type="button" data-thread-action="mute">${tools.thread.muted ? 'Unmute conversation' : 'Mute conversation'}</button>
         ${own ? `<button class="social-secondary" type="button" data-thread-action="pin">${tools.pinned ? 'Unpin from profile' : 'Pin to profile'}</button>` : ''}</div>` : ''}
       ${tools.error ? `<p role="status">${escapeHTML(tools.error)}</p>${!tools.thread ? '<button type="button" class="social-secondary" data-thread-action="retry">Retry conversation tools</button>' : ''}` : ''}
       <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? 'Public replies' : 'Replies'}</h2><span class="social-reply-count" aria-label="${currentComments.length} replies">${currentComments.length}</span></div>
       <div class="social-reply-list">${currentComments.length ? currentComments.map(answer => answerCard(answer, replyIndex.get(answer.replyToId))).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
-      <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(target || '')}">
+      <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-comment-owner="${escapeHTML(userId)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(target || '')}">
         <div class="social-reply-context" data-reply-context ${target ? '' : 'hidden'}><span>${escapeHTML(label)}</span><button type="button" class="social-secondary" data-clear-reply-target>Clear</button></div>
         <textarea class="textarea" name="content" aria-label="Your reply" placeholder="${guestVisible ? 'Public reply' : 'Write a reply'}" required maxlength="1000">${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea>
         <div class="social-mention-results" data-mention-results aria-label="Suggested people"></div>
         <div class="social-reply-actions"><small>${guestVisible ? 'Anyone can read your reply.' : 'Be clear and respectful.'}</small><button class="signal-primary" type="submit">Send ${icon('send',17)}</button></div>
       </form></section>`;
     renderShell(content);
-    if (!highlighted && focusReplyId) requestAnimationFrame(() => {
+    renderPoll();
+    if (replyFocus) {
+      const field = root.querySelector('[data-comment-form] textarea');
+      field.value = replyFocus.value;
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(replyFocus.start, replyFocus.end, replyFocus.direction);
+      if (!field.readOnly) queueMentionSuggestions(field, userId);
+    } else if (!highlighted && focusReplyId) requestAnimationFrame(() => {
       if (isCurrent() && !highlighted) highlighted = focusReply(focusReplyId);
     });
   };
@@ -851,12 +942,23 @@ async function renderPostDetail(postId, focusReplyId = '') {
           } else if (action === 'vote') {
             const result = await socialAction(userId, 'vote', { postId, selected: Number(button.dataset.pollVote) });
             tools.thread.poll = result.poll;
+          } else if (action === 'refresh-poll') {
+            const result = await socialAction(userId, 'thread', { postId });
+            tools.thread.poll = result.poll;
           }
         } catch (error) {
-          tools.error = humanError(error);
+          if (action === 'vote' || action === 'refresh-poll') {
+            if (isCurrent()) toast(humanError(error), 'error');
+          } else {
+            tools.error = humanError(error);
+          }
         } finally {
           tools.busy = false;
-          if (isCurrent()) draw();
+          if (action === 'vote' || action === 'refresh-poll') {
+            renderPoll();
+          } else if (isCurrent()) {
+            draw();
+          }
         }
       });
     }
@@ -879,10 +981,10 @@ function answerCard(answer, parent) {
   const user = { fullName: answer.authorName || answer.userName || 'Tefsen User', photoUrl: answer.authorPhotoUrl || answer.profileImageUrl || '' };
   const authorId = answer.authorId || answer.userId || answer.uid || '';
   const avatarHtml = authorId ? `<button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(authorId)}">${avatar(user,'sm')}</button>` : avatar(user,'sm');
-  const nameHtml = authorId ? `<button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(authorId)}"><b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole || 'Student')}</b></button>` : `<b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole || 'Student')}</b>`;
+  const nameHtml = authorId ? `<button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(authorId)}"><b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}</b></button>` : `<b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}</b>`;
   const context = parent ? `<button type="button" class="social-reply-parent" data-focus-reply="${escapeHTML(parent.id)}">Replying to ${escapeHTML(parent.authorName || 'a member')} · ${escapeHTML((parent.content || '').slice(0, 110))}</button>`
     : answer.replyToId ? '<small>Earlier reply unavailable</small>' : '';
-  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1"><header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole || 'Student')} &nbsp; ${relativeTime(answer.createdAt)}</small></div></header>${context}<p>${nl2br(answer.content || answer.text || '')}</p><button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">Reply</button></article>`;
+  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1"><header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt)}</small></div></header>${context}<p>${nl2br(answer.content || answer.text || '')}</p><button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">Reply</button></article>`;
 }
 
 async function refreshNotificationCenterData() {
@@ -1149,7 +1251,7 @@ function renderSettings() {
         </div>
       </article>
       <article class="settings25-card">
-        <div class="settings25-plan"><div><span class="section-kicker">PLAN & BILLING</span><strong>${escapeHTML(model.plan.label)}</strong><p>${model.plan.admin ? 'Administrative access is controlled by Tefsen authorization.' : model.plan.subscribed ? 'Your existing Tefsen subscription is active on this account.' : 'Your account currently uses the free student plan.'}</p></div><button class="btn btn-secondary" type="button" data-route="subscription">View subscription</button></div>
+        <div class="settings25-plan"><div><span class="section-kicker">PLAN & BILLING</span><strong>${escapeHTML(model.plan.label)}</strong><p>${model.plan.admin ? 'Administrative access is controlled by Tefsen authorization.' : model.plan.subscribed ? 'Your existing Tefsen subscription is active on this account.' : 'Your account currently uses the free plan.'}</p></div><button class="btn btn-secondary" type="button" data-route="subscription">View subscription</button></div>
       </article>
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>Public profile is edited separately</h2><p>Name, username, bio and profile photo belong to your public identity. Your saved posts and account settings are private.</p></div><button class="btn btn-primary" type="button" data-edit-profile>Edit public profile</button></div>
@@ -1460,7 +1562,7 @@ function openEditProfile() {
   const hasPhoto = Boolean(avatarPhoto(p));
   modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop>
     <section class="modal v4-profile-modal profile13-editor-modal" role="dialog" aria-modal="true" aria-labelledby="edit-profile-title">
-      <header class="modal-head"><div><span class="profile13-modal-kicker">PUBLIC PROFILE</span><h2 id="edit-profile-title">Edit how students see you</h2></div><button class="close-btn" data-close-modal aria-label="Close">${icon('close',19)}</button></header>
+      <header class="modal-head"><div><span class="profile13-modal-kicker">PUBLIC PROFILE</span><h2 id="edit-profile-title">Edit your public profile</h2></div><button class="close-btn" data-close-modal aria-label="Close">${icon('close',19)}</button></header>
       <div class="modal-body">
         <form class="form-grid profile13-editor-form" data-profile-form data-profile-modal>
           <section class="v4-photo-editor profile13-photo-editor">
@@ -1822,6 +1924,7 @@ async function handleCompose(form) {
   const policy=getWebPostingPolicy(state.profile||{},{admin:adminCapability});
   const limits=postLimits({subscribed:policy.subscribed,admin:policy.admin});
   const validation=validateTextPost(new FormData(form).get('content'),limits);
+  const pollEditor = readPollEditor(form);
   const poll = readPollDraft(form);
   errorEl.textContent='';
   if(!validation.valid){ errorEl.textContent=validation.message; return; }
@@ -1844,7 +1947,9 @@ async function handleCompose(form) {
       const result = mode === 'demo' ? 'approved' : post?.moderationStatus;
       if (!['approved', 'pending'].includes(result)) throw new Error('The post could not be published. Your draft is still available.');
       finishDraftSubmission(localStorage, user.uid, postId);
-      if (form.isConnected) storedPollDraft(localStorage, user.uid, null);
+      if (pollEditor && JSON.stringify(storedPollDraft(localStorage, user.uid)) === JSON.stringify(pollEditor)) {
+        storedPollDraft(localStorage, user.uid, null);
+      }
       if (state.user?.uid !== user.uid) return;
       if (mode === 'demo') state.posts = [post, ...state.posts];
       if (form.isConnected) modalRoot.innerHTML = '';
@@ -2164,7 +2269,8 @@ async function withButton(button, task) {
 
 function handleInput(event) {
   const field = event.target;
-  if (field.matches('[data-saved-folder]')) { activeSavedFolder = field.value || null; void renderSavedCommunity(); return; }
+  if (field.matches('[data-saved-folder]')) { activeSavedFolder = field.value || null; drawSavedLibraryResults(); return; }
+  if (field.matches('[data-saved-sort]')) { savedOldestFirst = field.value === 'oldest'; drawSavedLibraryResults(); return; }
   if (field.matches('[data-post-folder]')) {
     const viewer = state.user;
     if (!viewer) return;
@@ -2176,7 +2282,7 @@ function handleInput(event) {
   }
   if (field.matches('[data-poll-draft]') && field.form.matches('[data-compose-form]')) {
     field.form.querySelector('[data-poll-fields]').hidden = !field.form.elements.namedItem('addPoll').checked;
-    storedPollDraft(localStorage, state.user.uid, readPollDraft(field.form));
+    storedPollDraft(localStorage, state.user.uid, readPollEditor(field.form));
     return;
   }
   if (event.target.matches('[data-profile-photo-input]')) {
@@ -2281,8 +2387,13 @@ document.addEventListener('submit', handleSubmit);
 document.addEventListener('change', handleInput);
 document.addEventListener('change', handleAppearanceChange);
 document.addEventListener('input', event => {
+  if (event.target.matches('[data-saved-search]')) {
+    savedSearch = event.target.value;
+    drawSavedLibraryResults();
+    return;
+  }
   if (event.target.matches('[data-poll-option]') && state.user?.uid) {
-    storedPollDraft(localStorage, state.user.uid, readPollDraft(event.target.form));
+    storedPollDraft(localStorage, state.user.uid, readPollEditor(event.target.form));
     return;
   }
   if (event.target.matches('[data-comment-form] textarea[name="content"]') && state.user?.uid) {
