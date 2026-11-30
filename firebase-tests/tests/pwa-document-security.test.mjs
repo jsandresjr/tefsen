@@ -76,10 +76,10 @@ test('offline shell explicitly includes direct and transitive startup modules',(
   assert.ok(dataService && shell.includes(`'./js/${dataService.slice(2)}'`));
   for(const path of [
     './js/firebase-client.js',
-    './js/services/auth-service.js',
+    './js/services/auth-service.js?v=82',
     './js/services/account-bootstrap-service.js',
     './js/services/demo-data.js',
-    './js/services/opportunity-demo-data.js'
+    './js/services/public-profile-service.js'
   ]){
     assert.ok(shell.includes(path),`offline shell missing ${path}`);
   }

@@ -118,21 +118,19 @@ export function buildSettingsModel({ profile = {}, user = {}, settings = {}, adm
       emailVerified: user.emailVerified === true
     },
     plan: {
-      label: admin ? 'Admin Full Access' : subscribed ? 'Subscribed Student' : 'Free Student',
+      label: admin ? 'Admin Full Access' : subscribed ? 'Tefsen Verification' : 'Free',
       admin,
       subscribed
     },
     privacy: {
       privateItems: [
-        'Student Passport',
-        'Saved opportunities and application Journeys',
-        'Saved Community list',
+        'Saved posts',
         'Settings and notification preferences',
         'Authentication and account information'
       ],
       publicItems: [
         'Public profile name, username, bio and profile photo',
-        'Community posts or student stories you intentionally publish'
+        'Posts and replies you publish publicly'
       ]
     }
   };

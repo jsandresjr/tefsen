@@ -51,6 +51,15 @@ test('moderated draft retries reuse an ID and completing an older attempt preser
   finishDraftSubmission(storage, 'user', second);
   assert.equal(loadDraft(storage, 'user'), '');
 });
+test('changed poll choices and reply targets use different submission attempts', () => {
+  const storage = fakeStorage();
+  const poll = draftSubmissionId(storage, 'user', 'Choose one', undefined, null, 'poll-one');
+  const revised = draftSubmissionId(storage, 'user', 'Choose one', undefined, { id: poll, text: 'Choose one', variant: 'poll-one' }, 'poll-two');
+  assert.notEqual(revised, poll);
+  assert.equal(draftSubmissionId(storage, 'user', 'Choose one', undefined, null, 'poll-two'), revised);
+  const reply = draftSubmissionId(storage, 'user', 'Agreed', 'post', null, 'first-reply');
+  assert.notEqual(draftSubmissionId(storage, 'user', 'Agreed', 'post', null, 'other-reply'), reply);
+});
 test('people mode, @ normalization and exact/prefix ranking',()=>{
   const people=[
     {uid:'b',username:'alicefan',fullName:'Alice Fan'},

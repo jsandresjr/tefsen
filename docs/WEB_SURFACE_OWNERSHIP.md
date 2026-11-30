@@ -39,15 +39,12 @@ All authenticated Web product work belongs under `app/`.
 
 This includes:
 - Firebase Authentication
-- Student Passport
-- opportunities and Journeys
-- Community posts and stories
-- notifications
-- settings/account controls
-- public profile projection
-- moderation/admin tools
-- Storage uploads
-- App Check client initialization
+- Public and Following feeds, posts and replies
+- People and post search, profiles, and saved posts
+- Alerts, settings, and community moderation
+- Profile photo uploads and App Check client initialization
+
+Older links to education pages open the public feed. Previously published public stories open as text posts.
 
 ## Removed legacy public application copies
 

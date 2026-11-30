@@ -34,10 +34,10 @@ test('moderation actions are atomic and audited', () => {
   assert.match(moderation, /batch\.set\(auditRef/);
 });
 
-test('admin UI includes Community reports without replacing opportunity tools', () => {
-  assert.match(app, /Community reports/);
-  assert.match(app, /Opportunity review/);
-  assert.match(app, /Opportunity import/);
+test('admin UI loads Community reports with the existing authorization boundary', () => {
+  assert.match(app, /Community moderation/);
+  assert.match(app, /listAdminReports\(state\.mode, state\.user, state\.profile\)/);
+  assert.doesNotMatch(app, /Opportunity review|Opportunity import/);
   assert.match(app, /data-admin-moderation-action/);
   assert.match(app, /submitPostReport/);
 });

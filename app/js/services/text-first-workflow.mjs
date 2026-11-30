@@ -1,3 +1,5 @@
+import { isPublicProfileActivity } from './public-profile-service.js';
+
 /**
  * Shared, dependency-free helpers for the Tefsen text-first Web UI.
  * These are UI guards and draft utilities, NOT substitutes for trusted
@@ -52,8 +54,12 @@ export function saveDraft(storage, userId, text, replyTo) {
     if (!value) return clearDraft(storage, userId, replyTo);
     const key = draftStorageKey(userId, replyTo);
     const previous = JSON.parse(storage.getItem(key) || 'null');
-    const attemptId = previous?.uid === String(userId) && previous.text === value ? previous.attemptId : undefined;
-    storage.setItem(key, JSON.stringify({ uid: String(userId), text: value, attemptId }));
+    const sameText = previous?.uid === String(userId) && previous.text === value;
+    storage.setItem(key, JSON.stringify({
+      uid: String(userId), text: value,
+      attemptId: sameText ? previous.attemptId : undefined,
+      variant: sameText ? previous.variant : undefined
+    }));
     return true;
   } catch { return false; }
 }
@@ -63,19 +69,20 @@ export function clearDraft(storage, userId, replyTo) {
   catch { return false; }
 }
 
-export function draftSubmissionId(storage, userId, text, replyTo, fallback = null) {
+export function draftSubmissionId(storage, userId, text, replyTo, fallback = null, variant = '') {
   const key = draftStorageKey(userId, replyTo);
   try {
     const record = JSON.parse(storage.getItem(key) || 'null');
-    if (record?.uid === String(userId) && record.text.trim() === text && /^[a-f0-9-]{36}$/.test(record.attemptId || '')) {
+    if (record?.uid === String(userId) && record.text.trim() === text &&
+        (record.variant || '') === variant && /^[a-f0-9-]{36}$/.test(record.attemptId || '')) {
       return record.attemptId;
     }
   } catch {
     // The current form can still retry in browsers that block storage.
   }
-  const attemptId = fallback?.text === text ? fallback.id : crypto.randomUUID();
+  const attemptId = fallback?.text === text && (fallback.variant || '') === variant ? fallback.id : crypto.randomUUID();
   try {
-    storage.setItem(key, JSON.stringify({ uid: String(userId), text, attemptId }));
+    storage.setItem(key, JSON.stringify({ uid: String(userId), text, attemptId, variant }));
   } catch {
     // The caller retains the ID for the life of the form.
   }
@@ -126,4 +133,15 @@ export function filterPosts(rows, query) {
   if(!term) return [];
   return (Array.isArray(rows)?rows:[])
     .filter(p=>[p.title,p.content,p.authorName].some(v=>normalizeSearch(v).includes(term)));
+}
+
+export function mergeSearchPublicPosts(...sources){
+  const byId=new Map();
+  for(const source of sources){
+    for(const post of Array.isArray(source)?source:[]){
+      if(!post?.id || !isPublicProfileActivity(post)) continue;
+      byId.set(String(post.id),post);
+    }
+  }
+  return [...byId.values()];
 }

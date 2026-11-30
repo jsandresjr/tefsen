@@ -1,6 +1,6 @@
 import { db } from '../firebase-client.js';
-import { SCHEMA } from '../config/schema.js';
-import { getAdminCapability } from './opportunity-admin-service.js';
+import { SCHEMA } from '../config/schema.js?v=82';
+import { getIdTokenResult } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js';
 import {
   validatePostReportDraft,
   normalizeModerationReport,
@@ -14,6 +14,18 @@ import {
 const C = SCHEMA.collections;
 const SUPPORT_REQUESTS = C.supportRequests || 'support_requests';
 const MODERATION_AUDIT = C.moderationAudit || 'moderation_audit';
+
+export async function getAdminCapability(mode, user, profile = {}) {
+  if (!user) return false;
+  if (mode === 'demo') return String(profile?.role || '').toUpperCase() === 'ADMIN';
+  try {
+    const token = await getIdTokenResult(user, false);
+    const claims = token?.claims || {};
+    return claims.admin === true || String(claims.role || '').toUpperCase() === 'ADMIN';
+  } catch {
+    return false;
+  }
+}
 
 function clean(value, max = 500) {
   return String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, max);

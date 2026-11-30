@@ -21,6 +21,8 @@ Primary files:
 
 `https://www.tefsen.com/app/`
 
+Tefsen Web is the browser version of the text-first social app. Guests can read the public feed. Members can post and reply, follow people, find public profiles, and save posts.
+
 Canonical application source:
 - `app/index.html`
 - `app/js/**`

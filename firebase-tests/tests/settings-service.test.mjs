@@ -55,9 +55,9 @@ test('settings model keeps public profile and private account responsibilities d
     user:{email:'student@example.com',providerData:[{providerId:'google.com'}]},
     settings:{}
   });
-  assert.equal(model.plan.label, 'Free Student');
+  assert.equal(model.plan.label, 'Free');
   assert.equal(model.identity.provider, 'Google');
-  assert.ok(model.privacy.privateItems.some(item => /Student Passport/i.test(item)));
+  assert.ok(model.privacy.privateItems.some(item => /Saved posts/i.test(item)));
   assert.ok(model.privacy.publicItems.some(item => /Public profile/i.test(item)));
 });
 
@@ -90,7 +90,7 @@ test('profile role alone cannot grant administrative plan state', () => {
     adminAuthorized:false
   });
   assert.equal(model.plan.admin,false);
-  assert.equal(model.plan.label,'Free Student');
+  assert.equal(model.plan.label,'Free');
 });
 
 test('trusted admin capability controls administrative plan state', () => {

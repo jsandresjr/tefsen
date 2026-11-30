@@ -6,170 +6,6 @@ import {
   normalizeActivityNotification
 } from '../../app/js/services/notification-service.js';
 
-const now=new Date('2027-01-10T10:00:00Z');
-
-const opportunities=[
-  {
-    id:'opp-soon',
-    title:'Global Scholarship',
-    deadline:'2027-01-12',
-    status:'published',
-    visibility:'public'
-  },
-  {
-    id:'opp-later',
-    title:'Future Fellowship',
-    deadline:'2027-02-20',
-    status:'published',
-    visibility:'public'
-  },
-  {
-    id:'opp-accepted',
-    title:'Accepted Program',
-    deadline:'2026-12-01',
-    status:'published',
-    visibility:'public'
-  }
-];
-
-test('saved opportunity creates a real approaching-deadline alert',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-soon',
-      saved:true,
-      started:false,
-      status:'interested'
-    }],
-    now
-  });
-  assert.equal(model.items.length,1);
-  const item=model.items[0];
-  assert.equal(item.type,'deadline');
-  assert.equal(item.priority,'critical');
-  assert.equal(item.route,'opportunity/opp-soon');
-  assert.equal(item.dueDays,2);
-});
-
-test('started Journey can create official deadline and personal target alerts',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-soon',
-      saved:true,
-      started:true,
-      status:'preparing',
-      personalTargetDate:'2027-01-11',
-      checklist:[
-        {id:'t1',label:'Prepare transcript',completed:false}
-      ],
-      updatedAtMillis:123
-    }],
-    now
-  });
-  assert.equal(model.items.some(item=>item.id.startsWith('deadline:opp-soon')),true);
-  assert.equal(model.items.some(item=>item.id.startsWith('target:opp-soon')),true);
-  assert.equal(model.items.some(item=>item.id==='next-task:opp-soon'),false);
-});
-
-test('non-urgent Journey exposes a useful next unfinished task',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-later',
-      saved:true,
-      started:true,
-      status:'preparing',
-      personalTargetDate:'2027-02-01',
-      checklist:[
-        {id:'t1',label:'Review official document requirements',completed:false},
-        {id:'t2',label:'Draft essay',completed:false}
-      ],
-      updatedAtMillis:999
-    }],
-    now
-  });
-  const next=model.items.find(item=>item.id==='next-task:opp-later');
-  assert.ok(next);
-  assert.equal(next.category,'planning');
-  assert.match(next.message,/official document requirements/i);
-});
-
-test('ready-to-apply Journey produces a verification reminder',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-later',
-      saved:true,
-      started:true,
-      status:'ready_to_apply',
-      checklist:[]
-    }],
-    now
-  });
-  const item=model.items.find(row=>row.id==='ready:opp-later');
-  assert.ok(item);
-  assert.match(item.message,/official requirements/i);
-});
-
-test('accepted Journey creates offer-response and enrollment alerts from private planning dates',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-accepted',
-      saved:true,
-      started:true,
-      status:'accepted',
-      postAcceptance:{
-        offerDecision:'reviewing',
-        offerResponseDate:'2027-01-11',
-        enrollmentDate:'2027-01-20',
-        tasks:[{id:'a',label:'Review offer letter',completed:false}]
-      }
-    }],
-    now
-  });
-  assert.equal(model.items.some(item=>item.id.startsWith('offer-response:opp-accepted')),true);
-  assert.equal(model.items.some(item=>item.id.startsWith('enrollment:opp-accepted')),true);
-  assert.equal(model.items.some(item=>item.id==='accepted-next:opp-accepted'),false);
-});
-
-test('declined offer does not create enrollment reminders',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-accepted',
-      saved:true,
-      started:true,
-      status:'accepted',
-      postAcceptance:{
-        offerDecision:'declined_offer',
-        offerResponseDate:'2027-01-11',
-        enrollmentDate:'2027-01-20',
-        tasks:[{id:'a',label:'Review offer letter',completed:false}]
-      }
-    }],
-    now
-  });
-  assert.equal(model.items.some(item=>item.id.startsWith('offer-response:opp-accepted')),false);
-  assert.equal(model.items.some(item=>item.id.startsWith('enrollment:opp-accepted')),false);
-});
-
-test('final non-accepted Journey does not keep producing old application deadline alerts',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-soon',
-      saved:true,
-      started:true,
-      status:'rejected',
-      checklist:[]
-    }],
-    now
-  });
-  assert.equal(model.items.some(item=>item.type==='deadline'),false);
-});
-
 test('activity notification is normalized to a safe known route',()=>{
   const item=normalizeActivityNotification({
     id:'n1',
@@ -185,55 +21,33 @@ test('activity notification is normalized to a safe known route',()=>{
   assert.equal('arbitraryRoute' in item,false);
 });
 
-test('read IDs keep derived alerts acknowledged across rebuilds',()=>{
-  const first=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-soon',
-      saved:true,
-      started:false,
-      status:'interested'
-    }],
-    now
+test('activity stays deduplicated and acknowledged across inbox refreshes', () => {
+  const reply = { id: 'reply', type: 'comment', postId: 'post-123' };
+  const like = { id: 'like', type: 'like', postId: 'post-456' };
+  const model = buildNotificationCenterModel({
+    activityNotifications: [reply, reply, like],
+    readIds: new Set(['activity:reply'])
   });
-  const id=first.items[0].id;
-  const second=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-soon',
-      saved:true,
-      started:false,
-      status:'interested'
-    }],
-    readIds:new Set([id]),
-    now
-  });
-  assert.equal(second.items[0].read,true);
-  assert.equal(second.unreadCount,0);
+  assert.deepEqual(model.items.map(item => item.id), ['activity:like', 'activity:reply']);
+  assert.equal(model.unreadCount, 1);
+  assert.equal(model.items[1].read, true);
 });
 
-test('attention alerts sort ahead of lower-priority Community activity',()=>{
-  const model=buildNotificationCenterModel({
-    opportunities,
-    journeys:[{
-      opportunityId:'opp-soon',
-      saved:true,
-      started:false,
-      status:'interested'
-    }],
-    activityNotifications:[{
-      id:'n2',
-      type:'like',
-      message:'Someone liked your post',
-      createdAt:'2027-01-10T09:59:00Z'
-    }],
-    now
-  });
-  assert.equal(model.items[0].category,'attention');
-  assert.equal(model.items[1].category,'activity');
+test('mentions open a safe reply target in a post', () => {
+  const raw = { id: 'notice', type: 'MENTION', questionId: 'post-123', replyId: 'reply_1', accountInbox: true };
+  const alert = normalizeActivityNotification(raw);
+  assert.equal(alert.route, 'post/post-123/reply_1');
+  assert.equal(alert.type, 'mention');
+  assert.equal(alert.accountInbox, true);
+  assert.equal(normalizeActivityNotification({ ...raw, replyId: '../../profile' }).route, 'post/post-123');
 });
-
-test('source note keeps official-source trust boundary explicit',()=>{
-  const model=buildNotificationCenterModel({now});
-  assert.match(model.sourceNote,/verify official deadlines and requirements/i);
+test('retired opportunity alerts leave the social inbox', () => {
+  const model = buildNotificationCenterModel({
+    activityNotifications: [
+      { id: 'deadline', opportunityId: 'listing' },
+      { id: 'reply', type: 'comment', postId: 'post-123', opportunityId: 'listing' }
+    ]
+  });
+  assert.deepEqual(model.items.map(item => item.route), ['post/post-123']);
+  assert.equal(model.unreadCount, 1);
 });

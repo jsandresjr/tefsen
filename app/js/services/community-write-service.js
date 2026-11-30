@@ -13,14 +13,27 @@ async function writeCommunity(callableName, payload) {
   }
 }
 
-export function publishCommunityPost(actorUid, postId, body) {
+export function publishCommunityPost(actorUid, postId, body, poll = null) {
   return writeCommunity('submitModeratedPost', {
-    actorUid, postId, body, title: body.slice(0, 100).trim(), userConfirmed: true, guestPublic: true
+    actorUid, postId, body, title: body.slice(0, 100).trim(), userConfirmed: true, guestPublic: true,
+    ...(poll ? { poll } : {})
   });
 }
 
-export function publishCommunityReply(actorUid, postId, commentId, body, guestPublic) {
-  return writeCommunity('submitModeratedComment', { actorUid, postId, commentId, body, guestPublic });
+export function publishCommunityReply(actorUid, postId, commentId, body, guestPublic, replyToId = null) {
+  return writeCommunity('submitModeratedComment', { actorUid, postId, commentId, body, guestPublic, replyToId });
+}
+
+export function socialAction(actorUid, action, fields = {}) {
+  return writeCommunity('socialFeatures', { ...fields, actorUid, action });
+}
+
+export async function setCommunityFollow(targetUid, follow) {
+  const result = await writeCommunity('setAccountFollow', { targetUid, follow });
+  if (!['none', 'following', 'requested'].includes(result?.status)) {
+    throw new Error('The follow change could not be confirmed. Try again.');
+  }
+  return result.status;
 }
 
 export async function removeCommunityPost(postId, admin = false) {

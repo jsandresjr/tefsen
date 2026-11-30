@@ -31,10 +31,9 @@ test('activity acknowledgement no longer performs a read-before-write', () => {
   assert.doesNotMatch(block, /setDoc\(/);
 });
 
-test('mark all and mark section use the bulk acknowledgement path', () => {
+test('mark all uses the bulk acknowledgement path', () => {
   assert.match(app, /markNotificationsRead\(state\.mode,state\.user\.uid,unread\)/);
-  assert.match(app, /data-notifications-mark-section/);
-  assert.match(app, /handleNotificationsMarkSection/);
+  assert.match(app, /data-notifications-mark-all/);
 });
 
 test('Notifications can deep-link to alert preferences', () => {

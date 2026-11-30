@@ -53,14 +53,13 @@ test('profile updates do not write identity authority fields',()=>{
 test('app admin presentation uses custom-claim capability rather than profile role',()=>{
   assert.doesNotMatch(app,/String\(state\.profile\?\.role[^\n]+admin/i);
   assert.doesNotMatch(app,/String\(p\.role[^\n]+admin/i);
-  assert.match(app,/adminCapability === true/);
+  assert.match(app,/adminCapability = isAdmin === true/);
   assert.match(app,/adminAuthorized:adminCapability/);
 });
 
-test('composer and post creation propagate trusted admin capability',()=>{
-  assert.match(app,/getWebPostingPolicy\(state\.profile \|\| \{\}, \{ admin:adminCapability \}\)/);
-  assert.match(app,/createPost\(state\.mode,state\.user,state\.profile,payload,\{admin:adminCapability\}\)/);
-  assert.match(data,/createPost\(mode, user, profile, payload, \{ admin = false \} = \{\}\)/);
+test('composer uses trusted capability for displayed limits and a callable for live publishing',()=>{
+  assert.match(app,/getWebPostingPolicy\(state\.profile\s*\|\|\s*\{\},\s*\{admin:adminCapability\}\)/);
+  assert.match(app,/publishCommunityPost\(user\.uid, postId, validation\.content, poll\)/);
 });
 
 test('settings admin state is explicitly authorization-driven',()=>{

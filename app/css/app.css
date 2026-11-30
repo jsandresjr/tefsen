@@ -1205,3 +1205,5 @@ html.profile-menu-open { overflow: hidden; }
     width:100%;
   }
 }
+
+.section-kicker { color:#72d9f5; font-size:.76rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }

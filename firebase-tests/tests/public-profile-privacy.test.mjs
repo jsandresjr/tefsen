@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 const data = await readFile(new URL('../../app/js/services/data-service.js', import.meta.url), 'utf8');
 const schema = await readFile(new URL('../../app/js/config/schema.js', import.meta.url), 'utf8');
 const record = await readFile(new URL('../../app/js/services/public-profile-record-service.js', import.meta.url), 'utf8');
-const rules = await readFile(new URL('../firestore.web-v1.test.rules', import.meta.url), 'utf8');
+const rules = await readFile(new URL('../../../firestore.rules', import.meta.url), 'utf8');
 const sw = await readFile(new URL('../../app/sw.js', import.meta.url), 'utf8');
 
 function block(startNeedle,endNeedle){
@@ -15,16 +15,14 @@ function block(startNeedle,endNeedle){
   return data.slice(start,end);
 }
 
-test('signed-in profile lookup uses the display-field reader with a public collection fallback', () => {
+test('signed-in profile lookup uses only the server-owned community directory', () => {
   const source=block('export async function getUserById','export async function getProfile');
   assert.match(source,/if \(!reader\) return null/);
-  assert.match(source,/readAndroidProfile\(/);
-  assert.match(source,/buildPublicProfileRecord\(userId, normalized\)/);
   assert.match(source,/publicProfileDocument\(userId\)/);
-  assert.doesNotMatch(source,/C\.users/);
+  assert.doesNotMatch(source,/C\.users|readAndroidProfile\(/);
 });
 
-test('Public Search reads public_profiles instead of private users', () => {
+test('people search reads the community profile collection', () => {
   const source=block('export async function searchAll','export async function updateUserProfile');
   assert.match(source,/collection\(db, C\.publicProfiles\)/);
   assert.doesNotMatch(source,/collection\(db, C\.users\)/);
@@ -33,15 +31,15 @@ test('Public Search reads public_profiles instead of private users', () => {
 test('signed-in owner profile remains the only users document read path for account profile', () => {
   const source=block('export async function getProfile','export function subscribePosts');
   assert.match(source,/doc\(db, C\.users, user\.uid\)/);
-  assert.match(source,/syncOwnPublicProfile/);
+  assert.doesNotMatch(source,/syncOwnPublicProfile/);
 });
 
-test('profile details save independently from the trusted photo upload and optional public mirror', () => {
+test('profile details save independently from the trusted photo upload', () => {
   const source=block('export async function updateUserProfile','export async function removeProfilePhoto');
   assert.match(source,/updateDoc\(userRef, \{ \.\.\.details, updatedAt: serverTimestamp\(\) \}\)/);
   assert.doesNotMatch(source,/details\.(profileImageUrl|photoURL|profilePhotoRemoved)\s*=/);
   assert.match(source,/await updateProfilePhoto\('upload', imageBase64\)/);
-  assert.match(source,/void syncOwnPublicProfile\(/);
+  assert.doesNotMatch(source,/syncOwnPublicProfile\(/);
 });
 
 test('email is no longer used to infer public username', () => {
@@ -59,18 +57,15 @@ test('public profile record model cannot carry account-only fields', () => {
 });
 
 test('schema maps a dedicated public profile collection', () => {
-  assert.match(schema,/publicProfiles: 'public_profiles'/);
+  assert.match(schema,/publicProfiles: 'community_profiles'/);
 });
 
-test('rules make users private and public_profiles field-limited', () => {
-  assert.match(rules,/match \/users\/\{uid\}/);
-  assert.match(rules,/allow read: if isOwner\(uid\) \|\| isAdmin\(\)/);
-  assert.match(rules,/match \/public_profiles\/\{uid\}/);
-  assert.match(rules,/allow read: if true/);
-  assert.match(rules,/validPublicProfile/);
-  assert.doesNotMatch(rules,/public_profiles[\s\S]{0,1800}"email"/);
+test('live rules source makes account records private and rejects client community profile writes', () => {
+  assert.match(rules,/match \/users\/\{userId\} \{[\s\S]+?allow get: if isAdmin\(\) \|\| ownsUserDoc\(userId\)/);
+  assert.match(rules,/match \/community_profiles\/\{userId\} \{\s+allow get: if signedIn\(\);\s+allow list: if signedIn\(\) && request\.query\.limit <= 300;\s+allow write: if false;/);
 });
 
-test('PWA caches the public profile privacy service', () => {
-  assert.match(sw,/public-profile-record-service\.js/);
+test('PWA caches the new member directory and drops the previous profile reader', () => {
+  assert.match(sw,/data-service\.js\?v=\d+/);
+  assert.doesNotMatch(sw,/legacy-profile-read\.mjs/);
 });

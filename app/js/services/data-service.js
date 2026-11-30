@@ -1,21 +1,18 @@
-import { appCheck, auth, db, storage } from '../firebase-client.js';
+import { auth, db, storage } from '../firebase-client.js';
 import { preparePhotoBase64, updateProfilePhoto } from './profile-photo-callable.js';
-import { publishCommunityReply, removeCommunityPost } from './community-write-service.js';
-import { SCHEMA, FIELD_ALIASES } from '../config/schema.js';
+import { publishCommunityReply, removeCommunityPost, socialAction } from './community-write-service.js?v=83';
+import { SCHEMA, FIELD_ALIASES } from '../config/schema.js?v=82';
 import { pick, uid, timestampToDate } from '../utils.js';
 import { DEMO_USERS, DEMO_POSTS, DEMO_COMMENTS } from './demo-data.js';
 import { isPublicProfileActivity, projectPublicUser, resolveProfilePhotoForUpdate, validatePublicProfileDraft } from './public-profile-service.js';
-import { buildPublicProfileRecord, normalizePublicProfileRecord } from './public-profile-record-service.js?v=80';
 import { validateSuccessStoryDraft } from './success-story-service.js';
 import { validateJourneyStoryDraft } from './journey-story-service.js';
-import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js';
+import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js?v=82';
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
 import { watchFollowingPosts } from './following-feed.mjs';
-import { readAndroidProfile } from './legacy-profile-read.mjs';
-import { getToken } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-app-check.js';
 import {
   collection, doc, setDoc, getDoc, getDocFromServer, getDocs, deleteDoc, updateDoc,
-  onSnapshot, query, where, limit, serverTimestamp, documentId
+  onSnapshot, query, where, limit, serverTimestamp, documentId, orderBy
 } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js';
 
@@ -98,27 +95,6 @@ function userSettingsDocument(userId) {
 
 function publicProfileDocument(userId) {
   return doc(db, C.publicProfiles, String(userId));
-}
-
-function publicProfileWritePayload(userId, source = {}) {
-  return {
-    ...buildPublicProfileRecord(userId, source),
-    updatedAt:serverTimestamp()
-  };
-}
-
-async function syncOwnPublicProfile(mode, userId, source = {}) {
-  if (!userId || mode === 'demo') return;
-  try {
-    await setDoc(
-      publicProfileDocument(userId),
-      publicProfileWritePayload(userId, source),
-      { merge:true }
-    );
-  } catch {
-    // The private account remains usable while production public-profile rules
-    // are being deployed. Public discovery will not fall back to private users.
-  }
 }
 
 function settingsPermissionDenied(error) {
@@ -217,7 +193,8 @@ async function getSavedPostReferences(mode, userId) {
       const savedAtMillis = Number(raw.savedAtMillis || timestampToDate(raw.savedAt)?.getTime() || timestampToDate(raw.createdAt)?.getTime() || 0);
       return {
         postId:String(raw.postId || row.id),
-        savedAtMillis:Math.max(0,savedAtMillis)
+        savedAtMillis:Math.max(0,savedAtMillis),
+        folderId: typeof raw.folderId === 'string' ? raw.folderId : null
       };
     }).filter(row => row.postId);
 
@@ -488,30 +465,34 @@ export async function getUserById(mode, userId, { fresh = false } = {}) {
 
   if (!reader) return null;
   const request = (async () => {
-    try {
-      const [idToken, appCheckToken] = await Promise.all([
-        reader.getIdToken(), appCheck ? getToken(appCheck).then(result => result.token).catch(() => '') : ''
-      ]);
-      if (auth.currentUser !== reader) return null;
-      const raw = await readAndroidProfile(auth.app.options.projectId, userId, idToken, appCheckToken);
-      if (auth.currentUser !== reader) return null;
-      if (raw) {
-        const normalized = normalizeUser(raw, userId);
-        const display = buildPublicProfileRecord(userId, normalized);
-        return { ...projectPublicUser({ ...display, role: normalized.role, verified: normalized.verified }, userId),
-          profilePhotoRemoved: raw.profilePhotoRemoved === true };
-      }
-    } catch {
-      // Some deployments serve display fields through a dedicated public collection.
-    }
-    if (auth.currentUser !== reader) return null;
-    const snap = await getDoc(publicProfileDocument(userId)).catch(() => null);
-    return auth.currentUser === reader && snap?.exists()
-      ? projectPublicUser(normalizePublicProfileRecord(snap.data(), snap.id), snap.id)
-      : null;
+    const read = fresh ? getDocFromServer : getDoc;
+    const snap = await read(publicProfileDocument(userId));
+    if (auth.currentUser !== reader || !snap.exists()) return null;
+    const raw = snap.data();
+    return {
+      ...projectPublicUser(raw, snap.id),
+      profilePhotoRemoved: raw.profilePhotoRemoved === true,
+      isPrivate: raw.isPrivate === true,
+      accountCreatedAtMillis: Number.isSafeInteger(raw.accountCreatedAtMillis) ? raw.accountCreatedAtMillis : null
+    };
   })();
   userProfileCache.set(key, { request, expiresAt: Date.now() + 30000 });
+  request.catch(() => {
+    if (userProfileCache.get(key)?.request === request) userProfileCache.delete(key);
+  });
   return request;
+}
+
+export async function getProfileFollowStatus(actorUid, targetUid) {
+  const actor = auth?.currentUser;
+  if (actor?.uid !== actorUid || actorUid === targetUid) return null;
+  const [following, request] = await Promise.all([
+    getDocFromServer(doc(db, C.users, actorUid, S.following, targetUid)),
+    getDocFromServer(doc(db, C.users, targetUid, 'follow_requests', actorUid))
+  ]);
+  if (auth.currentUser !== actor) return null;
+  if (following.exists()) return 'following';
+  return request.exists() ? 'requested' : 'none';
 }
 
 export async function getProfile(mode, user) {
@@ -529,9 +510,7 @@ export async function getProfile(mode, user) {
     role: 'student'
   };
   const raw = snap.exists() ? snap.data() : {};
-  const profile = normalizeUser({ ...fallback, ...raw, ...ownerPhotoFields(raw, user.photoURL) }, user.uid);
-  void syncOwnPublicProfile(mode,user.uid,profile);
-  return profile;
+  return normalizeUser({ ...fallback, ...raw, ...ownerPhotoFields(raw, user.photoURL) }, user.uid);
 }
 
 function ownerPhotoFields(raw, authPhoto) {
@@ -901,14 +880,16 @@ export async function getSavedCommunityPosts(mode, userId, knownPosts = []) {
     if(!postId) return null;
 
     let post=known.get(postId)||null;
-    if(!post){
-      post=await getPublicPostById(mode,postId).catch(()=>null);
+    if(!post || (mode !== 'demo' && post.visibility === 'followers')){
+      post=await getPost(mode,postId,{requireServer:true}).catch(()=>null);
     }
-    if(!post || !isSaveablePublicPost(mode,post)) return null;
+    if(!post || post.hidden || post.status !== 'published' ||
+       !['public','followers'].includes(post.visibility)) return null;
 
     return {
       ...post,
-      _savedAtMillis:Math.max(0,Number(refRow.savedAtMillis||0))
+      _savedAtMillis:Math.max(0,Number(refRow.savedAtMillis||0)),
+      _folderId: refRow.folderId || null
     };
   }));
 
@@ -980,28 +961,12 @@ export async function toggleSave(mode, userId, postId) {
   }
 
   const saveRef=doc(db,C.users,String(userId),S.savedPosts || 'savedPosts',canonicalPostId);
-  const snap=await getDoc(saveRef);
+  const snap=await getDocFromServer(saveRef);
   const active=snap.exists();
 
-  if(active){
-    await deleteDoc(saveRef);
-    updateSavedCache(userId,canonicalPostId,false);
-    return false;
-  }
-
-  const post=await getPublicPostById(mode,canonicalPostId).catch(()=>null);
-  if(!post || !isSaveablePublicPost(mode,post)) throw new Error('Only public Community posts can be saved.');
-
-  const savedAtMillis=Date.now();
-  await setDoc(saveRef,{
-    uid:String(userId),
-    userId:String(userId),
-    postId:canonicalPostId,
-    savedAt:serverTimestamp(),
-    savedAtMillis
-  });
-  updateSavedCache(userId,canonicalPostId,true,savedAtMillis);
-  return true;
+  const result = await socialAction(userId, 'bookmarkSet', { postId: canonicalPostId, enabled: !active });
+  updateSavedCache(userId,canonicalPostId,result.saved === true,Date.now());
+  return result.saved === true;
 }
 
 export function subscribeComments(mode, postId, callback, errorCallback = console.error, { confirmedOnly = false } = {}) {
@@ -1037,7 +1002,7 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
   }, errorCallback);
 }
 
-export async function addComment(mode, user, profile, postId, text, { commentId, guestPublic = false } = {}) {
+export async function addComment(mode, user, profile, postId, text, { commentId, guestPublic = false, replyToId = null } = {}) {
   const cleanText = String(text || '').trim();
   if (!cleanText) throw new Error('Answer cannot be empty.');
   if (cleanText.length > 1000) throw new Error('Keep your reply to 1,000 characters.');
@@ -1052,6 +1017,7 @@ export async function addComment(mode, user, profile, postId, text, { commentId,
       authorRole: profile?.role || 'student',
       content: cleanText,
       text: cleanText,
+      replyToId,
       status: 'published',
       visibility: 'public',
       createdAt: new Date().toISOString(),
@@ -1061,7 +1027,7 @@ export async function addComment(mode, user, profile, postId, text, { commentId,
     return item;
   }
 
-  return publishCommunityReply(user.uid, String(postId), commentId, cleanText, guestPublic);
+  return publishCommunityReply(user.uid, String(postId), commentId, cleanText, guestPublic, replyToId);
 }
 
 function notificationReadKey(userId) {
@@ -1166,19 +1132,26 @@ export async function getNotifications(mode, userId) {
   // Production history can contain both canonical userId records and older
   // recipientId records for the same account. Query both shapes, then merge
   // and deduplicate by notification document ID.
-  const [canonical, legacy] = await Promise.all([
+  const [canonical, legacy, inbox] = await Promise.all([
     notificationQueryByField(userId, 'userId'),
-    notificationQueryByField(userId, 'recipientId')
+    notificationQueryByField(userId, 'recipientId'),
+    getDocs(query(collection(db, C.users, userId, C.notifications), orderBy('createdAt', 'desc'), limit(80)))
+      .then(snapshot => snapshot.docs.map(row => normalizeNotificationRecord({ ...row.data(), accountInbox: true }, row.id)))
+      .catch(() => [])
   ]);
-  return mergeActivityNotificationRecords(canonical, legacy);
+  return mergeActivityNotificationRecords(inbox, mergeActivityNotificationRecords(canonical, legacy));
 }
 
-async function markActivityNotificationRead(notification = {}) {
+async function markActivityNotificationRead(notification = {}, userId) {
   const id = String(notification?.id || '');
   const serverId = id.startsWith('activity:') ? id.slice('activity:'.length) : id;
   if (!serverId) return;
 
   try {
+    if (notification.accountInbox) {
+      await updateDoc(doc(db, C.users, userId, C.notifications, serverId), { read: true });
+      return;
+    }
     await updateDoc(doc(db, C.notifications, serverId), {
       read:true,
       isRead:true,
@@ -1206,7 +1179,7 @@ export async function markNotificationsRead(mode, userId, notifications = []) {
   if (mode !== 'demo') {
     await Promise.all(rows
       .filter(row => row?.source === 'activity')
-      .map(row => markActivityNotificationRead(row)));
+      .map(row => markActivityNotificationRead(row, userId)));
   }
   return true;
 }
@@ -1260,7 +1233,7 @@ export async function searchAll(mode, term) {
   const postDocs = postsSnap.docs.slice(0, SEARCH_POST_SCAN_LIMIT);
 
   const users = userDocs
-    .map(row => projectPublicUser(normalizePublicProfileRecord(row.data(), row.id), row.id));
+    .map(row => projectPublicUser(row.data(), row.id));
 
   const posts = postDocs
     .map(row => normalizePost(row.data(), row.id))
@@ -1333,7 +1306,6 @@ export async function updateUserProfile(mode, userId, data) {
   const updated = { ...current, ...details, ...photo };
   const profile = normalizeUser({ ...updated, ...ownerPhotoFields(updated, account.photoURL) }, userId);
   userProfileCache.delete(`${mode}:${userId}:${userId}`);
-  void syncOwnPublicProfile(mode, userId, profile);
   return profile;
 }
 
@@ -1351,7 +1323,6 @@ export async function removeProfilePhoto(mode,userId) {
   const photo = { profileImageUrl: String(result.profileImageUrl || ''), photoURL: null, photoUrl: '', profilePhotoRemoved: true };
   if (!currentSnap?.exists()) return photo;
   const profile = normalizeUser({ ...currentSnap.data(), ...photo }, userId);
-  void syncOwnPublicProfile(mode, userId, profile);
   return profile;
 }
 

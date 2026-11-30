@@ -1,7 +1,7 @@
 {
   "name": "Tefsen",
   "short_name": "Tefsen",
-  "description": "Share public text posts, reply to others and learn through community experiences.",
+  "description": "Share public text posts, reply, and follow people.",
   "start_url": "./#/home",
   "scope": "./",
   "display": "standalone",

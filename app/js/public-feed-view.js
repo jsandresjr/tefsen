@@ -1,7 +1,7 @@
 import { escapeHTML, icon } from './utils.js';
 import { mergePublicFeedPage, validPublicEntryId } from './services/public-feed-model.mjs';
 import { readPublicFeed } from './services/public-feed-service.js';
-import { communityPostTitle } from './services/text-first-workflow.mjs?v=78';
+import { communityPostTitle } from './services/text-first-workflow.mjs?v=83';
 import { brandMark, signalArtwork } from './signal-design.js';
 
 export function feedIntroMarkup(compact = false) {

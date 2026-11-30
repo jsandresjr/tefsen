@@ -98,7 +98,12 @@ export async function signIn(mode, identifier, password) {
   return { user: base };
 }
 
+export const NEW_PASSWORD_MIN_LENGTH = 15;
+
 export async function register(mode, { fullName, email, password }) {
+  if (!password.trim() || Array.from(password).length < NEW_PASSWORD_MIN_LENGTH) {
+    throw new Error(`Use a password with at least ${NEW_PASSWORD_MIN_LENGTH} characters.`);
+  }
   if (mode === 'firebase') {
     const credential = await createUserWithEmailAndPassword(auth, email, password);
     await updateProfile(credential.user, { displayName: fullName });

@@ -14,7 +14,7 @@ test('Settings no longer uses global legacy preference keys', () => {
 
 test('Settings does not duplicate the public profile edit form', () => {
   const start = app.indexOf('function renderSettings()');
-  const end = app.indexOf('function adminStatusMarkup', start);
+  const end = app.indexOf('function adminReportCard', start);
   assert.ok(start >= 0 && end > start);
   const settingsBlock = app.slice(start, end);
   assert.doesNotMatch(settingsBlock, /data-profile-form/);
@@ -28,9 +28,8 @@ test('private settings use the authenticated user settings document', () => {
   assert.match(dataService, /export async function saveUserSettings/);
 });
 
-test('Settings exposes real notification preference controls', () => {
-  assert.match(app, /notificationOpportunityDeadlines/);
-  assert.match(app, /notificationJourneyReminders/);
+test('Settings exposes social activity preferences', () => {
+  assert.doesNotMatch(app, /notificationOpportunityDeadlines|notificationJourneyReminders/);
   assert.match(app, /notificationCommunityActivity/);
   assert.match(app, /applyNotificationPreferences/);
 });

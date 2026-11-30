@@ -1012,3 +1012,21 @@ html.tefsen-v2 #profile-public-activity{
     justify-content:center;
   }
 }
+
+.profile13-editor-summary{
+  padding:9px 10px;
+  border:1px solid rgba(240,200,109,.09);
+  border-radius:10px;
+  background:rgba(240,200,109,.025);
+  color:#9b8757;
+  font-size:.59rem;
+  line-height:1.4;
+}
+
+.profile13-editor-summary[hidden]{display:none!important}
+
+.profile13-editor-summary.has-error{
+  border-color:rgba(255,143,156,.10);
+  background:rgba(255,143,156,.03);
+  color:#b17f84;
+}
