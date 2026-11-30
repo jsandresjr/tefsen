@@ -970,7 +970,13 @@ export async function toggleSave(mode, userId, postId) {
   return result.saved === true;
 }
 
-export function subscribeComments(mode, postId, callback, errorCallback = console.error, { confirmedOnly = false } = {}) {
+function normalizeReply(row) {
+  const data = row.data();
+  return { ...data, id: row.id, content: data.body || data.content || data.text || '',
+    authorPhotoUrl: data.authorProfilePhotoUrl || data.authorPhotoUrl || '' };
+}
+
+export function subscribeComments(mode, postId, callback, errorCallback = console.error, { confirmedOnly = false, linkedReplyId = null } = {}) {
   if (mode === 'demo') {
     callback((demoComments[postId] || []).map(item => ({ ...item })));
     return () => {};
@@ -984,23 +990,40 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
     limit(100)
   );
 
-  return onSnapshot(q, { includeMetadataChanges: confirmedOnly }, snap => {
+  let latest = null;
+  let linked = null;
+  let snapshotVersion = 0;
+  function publish() {
+    if (!latest) return;
+    const hasLinked = linked && latest.some(reply => reply.id === linkedReplyId);
+    callback(linked && !hasLinked ? [linked, ...latest] : latest);
+  }
+  const stopComments = onSnapshot(q, { includeMetadataChanges: confirmedOnly }, snap => {
     if (confirmedOnly && (snap.metadata.fromCache || snap.metadata.hasPendingWrites)) return;
+    const version = ++snapshotVersion;
     const rows = snap.docs
-      .map(row => {
-        const data = row.data();
-        return { ...data, id: row.id, content: data.body || data.content || data.text || '',
-          authorPhotoUrl: data.authorProfilePhotoUrl || data.authorPhotoUrl || '' };
-      })
+      .map(normalizeReply)
       .sort((a, b) => {
         const at = timestampToDate(a.createdAt)?.getTime() || Number(a.createdAtMillis || 0) || 0;
         const bt = timestampToDate(b.createdAt)?.getTime() || Number(b.createdAtMillis || 0) || 0;
         return at - bt;
       });
-    void Promise.all(rows.map(item => enrichAuthorRecord(mode, item)))
-      .then(callback)
-      .catch(() => callback(rows));
+    void Promise.all(rows.map(item => enrichAuthorRecord(mode, item))).catch(() => rows).then(enriched => {
+      if (version !== snapshotVersion) return;
+      latest = enriched;
+      publish();
+    });
   }, errorCallback);
+  if (!linkedReplyId) return stopComments;
+  const stopLinked = onSnapshot(doc(db, C.posts, String(postId), S.answers || 'answers', linkedReplyId),
+    { includeMetadataChanges: true }, snapshot => {
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      const data = snapshot.data();
+      linked = data?.status === 'published' && data.visibility === 'public' && data.hidden !== true &&
+        (data.visibilityStatus == null || data.visibilityStatus === 'VISIBLE') ? normalizeReply(snapshot) : null;
+      publish();
+    }, () => { linked = null; publish(); });
+  return () => { stopComments(); stopLinked(); };
 }
 
 export async function addComment(mode, user, profile, postId, text, { commentId, guestPublic = false, replyToId = null } = {}) {

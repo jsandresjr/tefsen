@@ -25,6 +25,16 @@ test('pagination keeps order, deduplicates entries and accepts an empty page wit
   assert.equal(mergePublicFeedPage(first, second).next, null);
 });
 
+test('the linked reply is projected separately and must match the requested reply', () => {
+  const data = { post: post('post-a', 5), entries: [post('recent-reply', 4)], targetReply: post('old-reply', 2), next: null };
+  const page = decodePublicFeedPage(data, 'post-a', 'old-reply');
+  assert.equal(page.targetReply.id, 'old-reply');
+  assert.equal('email' in page.targetReply, false);
+  assert.deepEqual(page.entries.map(entry => entry.id), ['recent-reply']);
+  assert.equal(decodePublicFeedPage(data, 'post-a').targetReply, null);
+  assert.throws(() => decodePublicFeedPage(data, 'post-a', 'other-reply'), /Invalid linked reply/);
+});
+
 test('Android presets preserve the light or dark contract used by existing Web components', () => {
   const root = { dataset: {}, style: {}, classList: { toggle() {} } };
   assert.equal(normalizeUserSettings({ theme: 'unknown' }).theme, 'system');

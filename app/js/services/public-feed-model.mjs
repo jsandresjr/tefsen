@@ -20,15 +20,20 @@ function decodeEntry(value) {
   };
 }
 
-export function decodePublicFeedPage(value, postId = null) {
+export function decodePublicFeedPage(value, postId = null, replyId = null) {
   if (!Array.isArray(value?.entries) || (value.next != null && !validPosition(value.next))) {
     throw new Error('Invalid public feed page.');
   }
   const post = postId === null ? null : decodeEntry(value.post);
   if (post && post.id !== postId) throw new Error('Invalid public thread.');
+  const entries = value.entries.map(decodeEntry);
+  const targetReply = replyId === null ? null : value.targetReply ? decodeEntry(value.targetReply)
+    : Object.hasOwn(value, 'targetReply') ? null : entries.find(entry => entry.id === replyId) || null;
+  if (targetReply && targetReply.id !== replyId) throw new Error('Invalid linked reply.');
   return {
-    entries: value.entries.map(decodeEntry),
+    entries,
     post,
+    targetReply,
     next: value.next == null ? null : { id: value.next.id, createdAtMillis: value.next.createdAtMillis }
   };
 }

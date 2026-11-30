@@ -1,15 +1,16 @@
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
 import { appCheck, firebaseApp } from '../firebase-client.js';
-import { decodePublicFeedPage } from './public-feed-model.mjs';
+import { decodePublicFeedPage } from './public-feed-model.mjs?v=86';
 
-export async function readPublicFeed(postId, cursor) {
+export async function readPublicFeed(postId, cursor, replyId = null) {
   const callable = httpsCallable(getFunctions(firebaseApp, 'us-central1'), 'readPublicFeed', { timeout: 18000 });
   try {
     const result = await callable({
       ...(postId === null ? {} : { postId }),
-      ...(cursor ? { cursor } : {})
+      ...(cursor ? { cursor } : {}),
+      ...(replyId ? { replyId } : {})
     });
-    return decodePublicFeedPage(result.data, postId);
+    return decodePublicFeedPage(result.data, postId, replyId);
   } catch (error) {
     if (error.code === 'functions/unauthenticated' && !appCheck) {
       throw Object.assign(new Error('Web App Check is unavailable.', { cause: error }), { code: 'public-feed/app-check' });

@@ -1,13 +1,13 @@
-const CACHE = 'tefsen-web-shell-v85-saved-library';
+const CACHE = 'tefsen-web-shell-v86-reply-sharing';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/app.css', './css/premium.css', './css/premium-v2.css', './css/social-cleanup.css', './css/admin.css', './css/v2.css', './css/v3-polish.css', './css/v4-profile.css', './css/v25-settings.css', './css/v27-moderation.css', './css/v28-recognition.css', './css/light-theme.css', './css/stage1-safe.css', './css/text-first.css?v=83',
-  './js/app.js?v=85', './js/social-controls.js?v=85', './js/services/text-first-workflow.mjs?v=85', './js/services/profile-photo-callable.js', './js/services/profile-photo-policy.mjs', './js/services/avatar-cropper.js', './js/services/avatar-crop-math.mjs', './js/stage1-safe.js', './js/config/schema.js?v=82', './js/firebase-client.js', './js/store.js', './js/utils.js',
-  './js/services/auth-service.js?v=82', './js/services/account-bootstrap-service.js', './js/services/privacy-request-service.js', './js/services/data-service.js?v=85', './js/services/following-feed.mjs', './js/services/demo-data.js',
+  './js/app.js?v=86', './js/social-controls.js?v=85', './js/services/text-first-workflow.mjs?v=85', './js/services/profile-photo-callable.js', './js/services/profile-photo-policy.mjs', './js/services/avatar-cropper.js', './js/services/avatar-crop-math.mjs', './js/stage1-safe.js', './js/config/schema.js?v=82', './js/firebase-client.js', './js/store.js', './js/utils.js',
+  './js/services/auth-service.js?v=82', './js/services/account-bootstrap-service.js', './js/services/privacy-request-service.js', './js/services/data-service.js?v=86', './js/services/following-feed.mjs', './js/services/demo-data.js',
   './js/services/public-profile-service.js', './js/services/success-story-service.js', './js/services/journey-story-service.js', './js/services/notification-service.js?v=83', './js/services/notification-state-service.js', './js/services/settings-service.js?v=82', './js/services/app-check-readiness-service.js', './js/services/moderation-model.js', './js/services/moderation-service.js?v=82',
-  './css/community-appearance.css?v=78', './js/public-feed-view.js?v=85', './js/signal-design.js',
-  './js/services/public-feed-service.js', './js/services/public-feed-model.mjs', './js/services/community-write-service.js?v=83',
+  './css/community-appearance.css?v=78', './js/public-feed-view.js?v=86', './js/signal-design.js',
+  './js/services/public-feed-service.js?v=86', './js/services/public-feed-model.mjs?v=86', './js/services/community-write-service.js?v=83',
   './assets/tefsen-launcher.png'
 ];
 

@@ -16,7 +16,7 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=85';
+} from './services/data-service.js?v=86';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
 import { buildNotificationCenterModel } from './services/notification-service.js?v=83';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
@@ -26,9 +26,9 @@ import {
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js?v=82';
-import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=85';
+import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=86';
 import { brandMark, signalArtwork } from './signal-design.js';
-import { validPublicEntryId } from './services/public-feed-model.mjs';
+import { validPublicEntryId } from './services/public-feed-model.mjs?v=86';
 import { REPORT_REASONS, buildModerationQueue } from './services/moderation-model.js';
 import { submitPostReport, getAdminCapability, listAdminReports, reviewReport } from './services/moderation-service.js?v=82';
 import {
@@ -246,6 +246,16 @@ function verifiedMark(value, role) {
 
 function currentRoute() { return routeParts()[0] || 'home'; }
 
+function normalizeSharedReplyLink() {
+  const link = new URL(location.href);
+  const replyId = link.searchParams.get('reply');
+  const [route, postId, ...extra] = routeParts();
+  if (route !== 'post' || extra.length || !validPublicEntryId(postId) || !validPublicEntryId(replyId)) return;
+  link.searchParams.delete('reply');
+  link.hash = `/post/${postId}/${replyId}`;
+  history.replaceState(history.state, '', link);
+}
+
 function browserTimeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; }
   catch { return ''; }
@@ -438,8 +448,9 @@ function loadingScreen(text = 'Opening Tefsen Web…') {
 }
 
 function authReturnPath() {
-  const [, route, id, extra] = routeParts();
-  return route === 'post' && validPublicEntryId(id) && !extra ? `#/post/${id}` : '#/home';
+  const [, route, id, replyId, ...extra] = routeParts();
+  return route === 'post' && validPublicEntryId(id) && (replyId === undefined || validPublicEntryId(replyId)) && !extra.length
+    ? `#/post/${id}${replyId ? `/${replyId}` : ''}` : '#/home';
 }
 
 function authMastheadMarkup(isRegister) {
@@ -885,6 +896,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
   };
   const draw = () => {
     const replyFocus = focusedReply() || (document.activeElement === document.body ? replyFocusBeforeLoad : null);
+    const focusedLinkedReply = focusReplyId && document.activeElement?.id === `reply-${focusReplyId}`;
     replyFocusBeforeLoad = null;
     const liked = reactionState.liked.has(post.id), saved = reactionState.saved.has(post.id);
     const guestVisible = !followersOnly && post.guestPublic === true;
@@ -903,7 +915,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
         ${own ? `<button class="social-secondary" type="button" data-thread-action="pin">${tools.pinned ? 'Unpin from profile' : 'Pin to profile'}</button>` : ''}</div>` : ''}
       ${tools.error ? `<p role="status">${escapeHTML(tools.error)}</p>${!tools.thread ? '<button type="button" class="social-secondary" data-thread-action="retry">Retry conversation tools</button>' : ''}` : ''}
       <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? 'Public replies' : 'Replies'}</h2><span class="social-reply-count" aria-label="${currentComments.length} replies">${currentComments.length}</span></div>
-      <div class="social-reply-list">${currentComments.length ? currentComments.map(answer => answerCard(answer, replyIndex.get(answer.replyToId))).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
+      <div class="social-reply-list">${currentComments.length ? currentComments.map(answer => answerCard(answer, replyIndex.get(answer.replyToId), guestVisible && validPublicEntryId(postId))).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
       <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-comment-owner="${escapeHTML(userId)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(target || '')}">
         <div class="social-reply-context" data-reply-context ${target ? '' : 'hidden'}><span>${escapeHTML(label)}</span><button type="button" class="social-secondary" data-clear-reply-target>Clear</button></div>
         <textarea class="textarea" name="content" aria-label="Your reply" placeholder="${guestVisible ? 'Public reply' : 'Write a reply'}" required maxlength="1000">${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea>
@@ -918,8 +930,8 @@ async function renderPostDetail(postId, focusReplyId = '') {
       field.focus({ preventScroll: true });
       field.setSelectionRange(replyFocus.start, replyFocus.end, replyFocus.direction);
       if (!field.readOnly) queueMentionSuggestions(field, userId);
-    } else if (!highlighted && focusReplyId) requestAnimationFrame(() => {
-      if (isCurrent() && !highlighted) highlighted = focusReply(focusReplyId);
+    } else if (focusReplyId && (!highlighted || focusedLinkedReply)) requestAnimationFrame(() => {
+      if (isCurrent() && (!highlighted || focusedLinkedReply)) highlighted = focusReply(focusReplyId);
     });
   };
   let replyIndex = new Map();
@@ -974,17 +986,20 @@ async function renderPostDetail(postId, focusReplyId = '') {
     if (!isCurrent()) return;
     if (followersOnly && error.code === 'permission-denied') unavailable();
     else toast(humanError(error), 'error');
-  }, { confirmedOnly: followersOnly });
+  }, { confirmedOnly: followersOnly, linkedReplyId: validPublicEntryId(focusReplyId) ? focusReplyId : null });
 }
 
-function answerCard(answer, parent) {
+function answerCard(answer, parent, shareable) {
   const user = { fullName: answer.authorName || answer.userName || 'Tefsen User', photoUrl: answer.authorPhotoUrl || answer.profileImageUrl || '' };
   const authorId = answer.authorId || answer.userId || answer.uid || '';
   const avatarHtml = authorId ? `<button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(authorId)}">${avatar(user,'sm')}</button>` : avatar(user,'sm');
   const nameHtml = authorId ? `<button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(authorId)}"><b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}</b></button>` : `<b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}</b>`;
   const context = parent ? `<button type="button" class="social-reply-parent" data-focus-reply="${escapeHTML(parent.id)}">Replying to ${escapeHTML(parent.authorName || 'a member')} · ${escapeHTML((parent.content || '').slice(0, 110))}</button>`
     : answer.replyToId ? '<small>Earlier reply unavailable</small>' : '';
-  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1"><header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt)}</small></div></header>${context}<p>${nl2br(answer.content || answer.text || '')}</p><button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">Reply</button></article>`;
+  const share = shareable && answer.guestPublic === true && answer.hidden !== true &&
+    answer.visibilityStatus === 'VISIBLE' && validPublicEntryId(answer.id)
+    ? `<button type="button" class="social-secondary" data-share-reply="${answer.id}">Copy reply link</button>` : '';
+  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1"><header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt)}</small></div></header>${context}<p>${nl2br(answer.content || answer.text || '')}</p><div class="social-thread-tools"><button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">Reply</button>${share}</div></article>`;
 }
 
 async function refreshNotificationCenterData() {
@@ -1460,14 +1475,16 @@ const RETIRED_ROUTES = new Set([
 
 function renderRoute() {
   if (!authStatusKnown) return;
-  let [route, param, param2] = routeParts();
+  let [route, param, param2, ...extra] = routeParts();
   if (RETIRED_ROUTES.has(route)) {
     history.replaceState(history.state, '', '#/home');
     route = 'home';
   }
   if (!state.user) {
     if (!route || route === 'home' || route === 'post') {
-      guestFeed.show(route === 'post' ? (param2 === undefined ? param || '' : '') : null);
+      const validReply = param2 === undefined || validPublicEntryId(param2);
+      guestFeed.show(route === 'post' ? (!extra.length && validReply ? param || '' : '') : null,
+        route === 'post' && validReply && !extra.length ? param2 : null);
     } else {
       guestFeed.leave();
       if (route === 'recover') renderPasswordRecovery();
@@ -1809,6 +1826,18 @@ async function handleClick(event) {
   if (like) { await handleLike(like.dataset.like); return; }
   const save = event.target.closest('[data-save]');
   if (save) { await handleSave(save.dataset.save); return; }
+  const shareReply = event.target.closest('[data-share-reply]');
+  if (shareReply && currentRoute() === 'post') {
+    const [, postId] = routeParts();
+    const replyId = shareReply.dataset.shareReply;
+    if (validPublicEntryId(postId) && validPublicEntryId(replyId)) {
+      const link = new URL(location.pathname, location.origin);
+      link.searchParams.set('reply', replyId);
+      link.hash = `/post/${postId}`;
+      await copyText(link.href);
+    }
+    return;
+  }
   const share = event.target.closest('[data-share]');
   if (share) { await copyText(`${location.origin}${location.pathname}#/post/${share.dataset.share}`); modalRoot.innerHTML=''; return; }
   const postMenu = event.target.closest('[data-post-menu]');
@@ -2366,6 +2395,7 @@ function protectDisplayedAvatarMedia(event) {
   event.preventDefault();
 }
 
+normalizeSharedReplyLink();
 window.addEventListener('hashchange', () => {
   if (!state.user && currentDialog()) modalRoot.innerHTML = '';
   renderRoute();

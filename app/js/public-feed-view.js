@@ -1,6 +1,6 @@
 import { escapeHTML, icon } from './utils.js';
-import { mergePublicFeedPage, validPublicEntryId } from './services/public-feed-model.mjs';
-import { readPublicFeed } from './services/public-feed-service.js';
+import { mergePublicFeedPage, validPublicEntryId } from './services/public-feed-model.mjs?v=86';
+import { readPublicFeed } from './services/public-feed-service.js?v=86';
 import { communityPostTitle } from './services/text-first-workflow.mjs?v=85';
 import { brandMark, signalArtwork } from './signal-design.js';
 
@@ -18,7 +18,7 @@ function entryMarkup(entry, { link = false, reply = false } = {}) {
   const text = heading ? `${heading}\n\n${body}` : body;
   const initial = [...authorName.trim()][0]?.toUpperCase() || '';
   const avatar = `<span class="public-avatar" aria-hidden="true">${escapeHTML(initial)}</span>`;
-  return `<article class="public-entry${link ? ' public-timeline-entry' : ''}${reply ? ' public-reply' : ''}">
+  return `<article class="public-entry${link ? ' public-timeline-entry' : ''}${reply ? ' public-reply' : ''}"${reply ? ` id="reply-${id}" tabindex="-1"` : ''}>
     ${link ? avatar : ''}
     <div class="public-entry-copy">
     <header>
@@ -47,12 +47,12 @@ export function createPublicFeedView(root) {
     }
   }
 
-  function show(postId = null) {
-    if (view?.postId === postId) return;
+  function show(postId = null, replyId = null) {
+    if (view?.postId === postId && view.replyId === replyId) return;
     leave();
     const isThread = postId !== null;
-    const returnPath = isThread && validPublicEntryId(postId) ? `/post/${postId}` : '';
-    const current = { postId, page: isThread ? null : homePage, busy: false, failure: '', retry: null };
+    const returnPath = isThread && validPublicEntryId(postId) ? `/post/${postId}${replyId ? `/${replyId}` : ''}` : '';
+    const current = { postId, replyId, focusedReply: false, page: isThread ? null : homePage, busy: false, failure: '', retry: null };
     view = current;
     root.innerHTML = `
       <div class="public-feed">
@@ -115,8 +115,22 @@ export function createPublicFeedView(root) {
       current.count.hidden = !page?.post || Boolean(page.next);
       current.count.textContent = current.count.hidden ? '' : String(page.entries.length);
     }
-    current.entries.innerHTML = (page?.entries || []).map(entry =>
+    const target = page?.targetReply;
+    const entries = (page?.entries || []).filter(entry => entry.id !== current.replyId || target);
+    const visible = target && !entries.some(entry => entry.id === target.id) ? [target, ...entries] : entries;
+    current.entries.innerHTML = visible.map(entry =>
       entryMarkup(entry, { link: postId === null, reply: postId !== null })).join('');
+    if (current.replyId && !current.focusedReply) {
+      const reply = document.getElementById(`reply-${current.replyId}`);
+      if (reply) {
+        current.focusedReply = true;
+        requestAnimationFrame(() => {
+          if (view !== current || !reply.isConnected) return;
+          reply.focus({ preventScroll: true });
+          reply.scrollIntoView({ block: 'center' });
+        });
+      }
+    }
   }
 
   function updateStatus(current) {
@@ -124,6 +138,8 @@ export function createPublicFeedView(root) {
     const isThread = postId !== null;
     current.status.textContent = failure || (busy
       ? (isThread ? 'Loading conversation…' : 'Loading public posts…')
+      : current.replyId && page?.post && !page.targetReply
+        ? 'This reply is unavailable. You can still read the conversation.'
       : page && !page.entries.length && !page.next
         ? (isThread ? 'No public replies yet.' : 'No public posts yet.')
         : '');
@@ -147,7 +163,7 @@ export function createPublicFeedView(root) {
     current.retry = cursor;
     updateStatus(current);
     try {
-      const next = await readPublicFeed(current.postId, cursor);
+      const next = await readPublicFeed(current.postId, cursor, current.replyId);
       if (view !== current) return;
       current.page = mergePublicFeedPage(cursor ? current.page : null, next);
       current.unavailable = false;
