@@ -2,7 +2,8 @@ import { initFirebase, appCheck, auth } from './firebase-client.js';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
 import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=87';
-import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies, translateCommunityText } from './services/community-write-service.js?v=88';
+import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies,
+  translateCommunityText, recordMemberActivity, listAdminMemberActivity } from './services/community-write-service.js?v=91';
 import {
   storedPollDraft, readPollEditor, readPollDraft, validatePollDraft, pollEditorMarkup, pollMarkup,
   foldersMarkup, folderPickerMarkup, queueMentionSuggestions, insertMention
@@ -175,6 +176,7 @@ modalAccessibilityObserver.observe(modalRoot,{ childList:true });
 let stopAuth = null;
 let stopPosts = null;
 let stopOwnPhoto = null;
+let stopMemberActivity = null;
 let stopTopicPreferences = null;
 let stopFollowing = null;
 let followingFeed = null;
@@ -425,6 +427,7 @@ async function handleAuthChange(user) {
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
   stopOwnPhoto?.();stopOwnPhoto=null;
+  stopMemberActivity?.();stopMemberActivity=null;
   stopTopicPreferences?.();stopTopicPreferences=null;
   topicPreferences = null;
   topicPreferencesFailed = false;
@@ -473,6 +476,7 @@ async function handleAuthChange(user) {
     },user.uid));
     if(state.user?.uid!==userId)return;
     setState({profile});
+    if (state.mode === 'firebase' && user.emailVerified) stopMemberActivity = trackMemberActivity(user);
     stopOwnPhoto = watchOwnProfilePhoto(state.mode, user, photo => {
       if (state.user?.uid !== userId || (state.profile?.photoUrl === photo.photoUrl &&
         Boolean(state.profile?.profilePhotoRemoved) === photo.profilePhotoRemoved)) return;
@@ -571,6 +575,29 @@ async function handleAuthChange(user) {
     console.error(error);
     root.innerHTML='<main id="app-main" class="app-error-screen"><div><h1>Unable to open your account</h1><p>Account information could not load.</p><button class="btn btn-primary" type="button" data-retry-profile>Try again</button></div></main>';
   }
+}
+
+function trackMemberActivity(viewer) {
+  let lastAttempt = 0;
+  let sending = false;
+  const interval = 90_000;
+  async function checkIn() {
+    if (state.user !== viewer || document.visibilityState !== 'visible' || !navigator.onLine ||
+        sending || Date.now() - lastAttempt < interval) return;
+    lastAttempt = Date.now();
+    sending = true;
+    try { await recordMemberActivity(viewer.uid); } catch { /* Activity updates never block the app. */ }
+    finally { sending = false; }
+  }
+  const timer = setInterval(checkIn, interval);
+  document.addEventListener('visibilitychange', checkIn);
+  window.addEventListener('online', checkIn);
+  void checkIn();
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', checkIn);
+    window.removeEventListener('online', checkIn);
+  };
 }
 
 function loadingScreen(text = 'Opening Tefsen Web…') {
@@ -975,10 +1002,17 @@ async function openFollowingLists(target = null) {
   await loadFollowingLists();
 }
 
+const translationLanguages = {
+  si:'සිංහල', ta:'தமிழ்', en:'English', es:'Español', fr:'Français', pt:'Português', 'pt-PT':'Português (Portugal)',
+  ar:'العربية', bn:'বাংলা', 'zh-CN':'简体中文', 'zh-TW':'繁體中文', de:'Deutsch', hi:'हिन्दी', id:'Bahasa Indonesia',
+  it:'Italiano', ja:'日本語', ko:'한국어', ms:'Bahasa Melayu', ru:'Русский', th:'ไทย', tr:'Türkçe', ur:'اردو', vi:'Tiếng Việt'
+};
+
 function openTranslation(postId, replyId = '') {
   if (state.mode !== 'firebase' || !state.user) return;
   modalRoot.innerHTML = communityDialog('Translate', `<form class="form-grid" data-translation-form="${escapeHTML(postId)}" data-translation-reply="${escapeHTML(replyId)}">
-    <label>Translate to <select class="select" name="language"><option value="si">සිංහල</option><option value="ta">தமிழ்</option><option value="en">English</option></select></label>
+    <label>Translate to <select class="select" name="language">${Object.entries(translationLanguages).map(([code, label]) =>
+      `<option value="${code}" lang="${code}">${label}</option>`).join('')}</select></label>
     <p data-translation-result role="status"></p><button class="btn btn-primary" type="submit">Translate</button></form>`);
 }
 
@@ -1976,7 +2010,7 @@ async function renderAdmin() {
   renderShell(`<header class="page-head"><div><h1>Admin review</h1><p>Loading community reports…</p></div></header><div class="loading-card"></div>`, { wide:true, right:false });
   try {
     const reports = await listAdminReports(state.mode, state.user, state.profile);
-    if (state.user?.uid !== userId || currentRoute() !== 'admin') return;
+    if (state.user?.uid !== userId || currentRoute() !== 'admin' || routeParts()[1] === 'activity') return;
     currentAdminReports = reports;
     const moderationModel=buildModerationQueue(reports);
     const reportsPanel=`<div class="moderation27-panel">
@@ -1996,12 +2030,76 @@ async function renderAdmin() {
       ${state.mode === 'firebase' && appCheckReadiness.state==='initialization-failed' ? '<div class="community-banner"><b>Launch blocker:</b> An App Check key is configured, but App Check did not initialize in this session. Fix initialization before considering enforcement.</div>' : ''}
       ${state.mode === 'firebase' && appCheckReadiness.state==='client-ready' ? '<div class="community-banner"><b>App Check client initialized.</b> This does not prove enforcement is enabled. Verify valid traffic first, then confirm enforcement separately for Firestore, Storage and other protected Firebase services in Firebase Console.</div>' : ''}
       ${hero}
+      ${state.mode === 'firebase' ? '<p><a class="btn btn-secondary" href="#/admin/activity">Member activity</a></p>' : ''}
       ${reportsPanel}
     </div>`;
     renderShell(content,{wide:true,right:false});
   } catch (error) {
     console.error(error);
-    if (state.user?.uid === userId && currentRoute() === 'admin') renderShell(emptyState('info','Admin tools unavailable',humanError(error)),{wide:true});
+    if (state.user?.uid === userId && currentRoute() === 'admin' && routeParts()[1] !== 'activity') {
+      renderShell(emptyState('info','Admin tools unavailable',humanError(error)) +
+        (state.mode === 'firebase' ? '<p><a class="btn btn-secondary" href="#/admin/activity">Member activity</a></p>' : ''), {wide:true});
+    }
+  }
+}
+
+let adminActivityVisit;
+let adminActivityRefresh;
+async function renderAdminActivity(filter, { append = false, refresh = false } = {}) {
+  const viewer = state.user;
+  if (!adminCapability || state.mode !== 'firebase') { await renderAdmin(); return; }
+  if (adminActivityVisit?.viewer !== viewer || adminActivityVisit?.filter !== filter) {
+    adminActivityVisit = { viewer, filter, members: [], next: null, busy: false, loaded: false, error: '', extended: false };
+  }
+  const visit = adminActivityVisit;
+  const current = () => state.user === viewer && adminActivityVisit === visit && adminCapability &&
+    routeParts()[0] === 'admin' && routeParts()[1] === 'activity' &&
+    (routeParts()[2] === 'active' ? 'active' : 'online') === filter;
+  function draw() {
+    const members = visit.members.map(member => `<article class="panel admin-row"><div class="admin-row-main">
+      <h3>${escapeHTML(member.displayName)}</h3>
+      <p>${member.username ? `@${escapeHTML(member.username)} · ` : ''}${member.online ? 'Online now' : 'Active in the last 7 days'}</p>
+      <small>Last active ${escapeHTML(relativeTime(member.lastSeenAtMillis))}</small></div></article>`).join('');
+    renderShell(`<div class="admin-shell">
+      <header class="page-head"><div><h1>Member activity</h1><p>Online means the app was open in the last 3 minutes.</p></div>
+        <a class="btn btn-secondary" href="#/admin">Back to moderation</a></header>
+      <nav class="signal-segment" aria-label="Member activity filter">
+        <a href="#/admin/activity" ${filter === 'online' ? 'aria-current="page"' : ''}>Online now</a>
+        <a href="#/admin/activity/active" ${filter === 'active' ? 'aria-current="page"' : ''}>Active accounts · 7 days</a>
+      </nav>
+      <div class="social-thread-tools"><button type="button" class="social-secondary" data-admin-activity-refresh ${visit.busy ? 'disabled' : ''}>Refresh</button></div>
+      ${visit.error ? `<p role="status">${escapeHTML(visit.error)}</p>` : ''}
+      <section class="admin-list">${members}</section>
+      ${visit.busy && !members ? '<p role="status">Loading member activity…</p>' :
+        !members && !visit.error && !visit.next ? '<p>No members in this time window.</p>' : ''}
+      ${visit.next ? `<button type="button" class="social-secondary" data-admin-activity-more ${visit.busy ? 'disabled' : ''}>Load more</button>` : ''}
+      </div>`, {wide:true,right:false});
+  }
+  if (visit.busy || (visit.loaded && !append && !refresh)) { draw(); return; }
+  visit.busy = true;
+  visit.error = '';
+  draw();
+  try {
+    const { members, next } = await listAdminMemberActivity(filter, append ? visit.next : null);
+    visit.members = append ? [...new Map([...visit.members, ...members].map(row => [row.uid, row])).values()] : members;
+    visit.next = next;
+    visit.extended = append;
+  } catch (error) { visit.error = humanError(error); }
+  finally {
+    visit.busy = false;
+    visit.loaded = true;
+    if (current()) {
+      draw();
+      clearTimeout(adminActivityRefresh);
+      if (!visit.extended) {
+        function refreshWhenVisible() {
+          if (!current()) return;
+          if (document.visibilityState === 'visible') void renderAdminActivity(filter, { refresh:true });
+          else adminActivityRefresh = setTimeout(refreshWhenVisible, 30_000);
+        }
+        adminActivityRefresh = setTimeout(refreshWhenVisible, 30_000);
+      }
+    }
   }
 }
 
@@ -2057,6 +2155,10 @@ const RETIRED_ROUTES = new Set([
 function renderRoute() {
   if (!authStatusKnown) return;
   let [route, param, param2, ...extra] = routeParts();
+  if (route !== 'admin' || param !== 'activity') {
+    clearTimeout(adminActivityRefresh);
+    adminActivityVisit = null;
+  }
   if (RETIRED_ROUTES.has(route)) {
     history.replaceState(history.state, '', '#/home');
     route = 'home';
@@ -2102,7 +2204,7 @@ function renderRoute() {
       renderSettings();
       break;
     }
-    case 'admin': renderAdmin(); break;
+    case 'admin': if (param === 'activity') void renderAdminActivity(param2 === 'active' ? 'active' : 'online'); else void renderAdmin(); break;
     case 'subscription': renderSubscription(); break;
     case 'post': renderPostDetail(param || '', param2 || ''); break;
     case 'search': renderSearch(param || new URLSearchParams(location.hash.split('?')[1] || '').get('q') || ''); break;
@@ -2301,6 +2403,11 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  const activity = event.target.closest('[data-admin-activity-refresh], [data-admin-activity-more]');
+  if (activity && adminActivityVisit) {
+    await renderAdminActivity(adminActivityVisit.filter, { append:activity.hasAttribute('data-admin-activity-more'), refresh:true });
+    return;
+  }
   if (event.target.closest('[data-retry-roundup]')) { void renderWeeklyRoundup(routeParts()[1]); return; }
   if (event.target.closest('[data-retry-topic-preferences]') && state.user) { observeTopicPreferences(state.user); return; }
   const muteTopic = event.target.closest('[data-mute-topic]');

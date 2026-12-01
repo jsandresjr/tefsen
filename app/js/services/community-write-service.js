@@ -41,6 +41,14 @@ export function translateCommunityText(postId, replyId, language) {
   return writeCommunity('translateCommunityText', { postId, replyId, language });
 }
 
+export function recordMemberActivity(actorUid) {
+  return writeCommunity('recordMemberActivity', { actorUid });
+}
+
+export function listAdminMemberActivity(filter, cursor) {
+  return writeCommunity('listAdminMemberActivity', { filter, cursor });
+}
+
 export async function setCommunityFollow(targetUid, follow) {
   const result = await writeCommunity('setAccountFollow', { targetUid, follow });
   if (!['none', 'following', 'requested'].includes(result?.status)) {
