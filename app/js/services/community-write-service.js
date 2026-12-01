@@ -1,8 +1,8 @@
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
 import { appCheck, firebaseApp } from '../firebase-client.js';
 
-async function writeCommunity(callableName, payload) {
-  const callable = httpsCallable(getFunctions(firebaseApp, 'us-central1'), callableName, { timeout: 30000 });
+async function writeCommunity(callableName, payload, timeout = 30_000) {
+  const callable = httpsCallable(getFunctions(firebaseApp, 'us-central1'), callableName, { timeout });
   try {
     return (await callable(payload)).data;
   } catch (error) {
@@ -22,7 +22,7 @@ export function publishCommunityPost(actorUid, postId, body, poll = null, option
 }
 
 export function publishCommunityReply(actorUid, postId, commentId, body, guestPublic, replyToId = null) {
-  return writeCommunity('submitModeratedComment', { actorUid, postId, commentId, body, guestPublic, replyToId });
+  return writeCommunity('submitModeratedComment', { actorUid, postId, commentId, body, guestPublic, replyToId }, 15_000);
 }
 
 export function socialAction(actorUid, action, fields = {}) {

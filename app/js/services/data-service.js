@@ -1,6 +1,6 @@
 import { auth, db, storage } from '../firebase-client.js';
 import { preparePhotoBase64, updateProfilePhoto } from './profile-photo-callable.js';
-import { publishCommunityReply, removeCommunityPost, socialAction } from './community-write-service.js?v=83';
+import { publishCommunityReply, removeCommunityPost, socialAction } from './community-write-service.js?v=92';
 import { SCHEMA, FIELD_ALIASES } from '../config/schema.js?v=82';
 import { pick, uid, timestampToDate } from '../utils.js';
 import { DEMO_USERS, DEMO_POSTS, DEMO_COMMENTS } from './demo-data.js';
@@ -1006,6 +1006,7 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
   let latest = null;
   let linked = null;
   let snapshotVersion = 0;
+  let active = true;
   function publish() {
     if (!latest) return;
     const hasLinked = linked && latest.some(reply => reply.id === linkedReplyId);
@@ -1021,13 +1022,20 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
         const bt = timestampToDate(b.createdAt)?.getTime() || Number(b.createdAtMillis || 0) || 0;
         return at - bt;
       });
-    void Promise.all(rows.map(item => enrichAuthorRecord(mode, item))).catch(() => rows).then(enriched => {
-      if (version !== snapshotVersion) return;
+    // A snapshot already has the reply text and author name. Profile reads can arrive later.
+    latest = rows.map(item => ({ ...item, authorPhotoUrl: '', profileImageUrl: '' }));
+    publish();
+    void Promise.all(rows.map(item => enrichAuthorRecord(mode, item))).then(enriched => {
+      if (!active || version !== snapshotVersion) return;
+      if (enriched.every((item, index) => !item.authorPhotoUrl &&
+          item.authorName === latest[index].authorName && item.authorId === latest[index].authorId &&
+          item.role === latest[index].role && item.authorRole === latest[index].authorRole &&
+          item.verified === latest[index].verified && item.authorVerified === latest[index].authorVerified)) return;
       latest = enriched;
       publish();
     });
   }, errorCallback);
-  if (!linkedReplyId) return stopComments;
+  if (!linkedReplyId) return () => { active = false; stopComments(); };
   const stopLinked = onSnapshot(doc(db, C.posts, String(postId), S.answers || 'answers', linkedReplyId),
     { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
@@ -1036,7 +1044,7 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
         (data.visibilityStatus == null || data.visibilityStatus === 'VISIBLE') ? normalizeReply(snapshot) : null;
       publish();
     }, () => { linked = null; publish(); });
-  return () => { stopComments(); stopLinked(); };
+  return () => { active = false; stopComments(); stopLinked(); };
 }
 
 export async function addComment(mode, user, profile, postId, text, { commentId, guestPublic = false, replyToId = null } = {}) {

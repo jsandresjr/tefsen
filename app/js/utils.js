@@ -66,17 +66,20 @@ export function timestampToDate(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
 }
+const relativeTimeFormats = new Map();
 export function relativeTime(value) {
   const date = timestampToDate(value);
   if (!date) return 'recently';
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
   const abs = Math.abs(seconds);
-  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  const locale = globalThis.document?.documentElement.lang || 'en';
+  if (!relativeTimeFormats.has(locale)) relativeTimeFormats.set(locale, new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
+  const rtf = relativeTimeFormats.get(locale);
   if (abs < 60) return rtf.format(seconds, 'second');
   if (abs < 3600) return rtf.format(Math.round(seconds / 60), 'minute');
   if (abs < 86400) return rtf.format(Math.round(seconds / 3600), 'hour');
   if (abs < 2592000) return rtf.format(Math.round(seconds / 86400), 'day');
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+  return date.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
 }
 export function formatCount(value = 0) {
   const n = Number(value) || 0;
