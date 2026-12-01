@@ -1,6 +1,6 @@
 import { escapeHTML } from './utils.js';
-import { socialAction } from './services/community-write-service.js?v=83';
-import { UNFILED_SAVED_FOLDER } from './services/text-first-workflow.mjs?v=85';
+import { socialAction } from './services/community-write-service.js?v=88';
+import { UNFILED_SAVED_FOLDER } from './services/text-first-workflow.mjs?v=87';
 
 export function storedPollDraft(storage, uid, draft) {
   const key = `tefsen-poll-draft:${uid}`;
@@ -75,6 +75,7 @@ export function foldersMarkup(folders, selected) {
       ${folders.map(folder => `<option value="${escapeHTML(folder.id)}" ${folder.id === selected ? 'selected' : ''}>${escapeHTML(folder.name)}</option>`).join('')}</select></label>
     <button class="social-secondary" type="button" data-folder-manage="folderCreate">New folder</button>
     <div data-folder-actions ${folders.some(folder => folder.id === selected) ? '' : 'hidden'}>
+      <button class="social-secondary" type="button" data-share-collection>Share collection</button>
       <button class="social-secondary" type="button" data-folder-manage="folderRename">Rename folder</button>
       <button class="social-secondary" type="button" data-folder-manage="folderDelete">Delete folder</button>
     </div>

@@ -144,7 +144,7 @@ export function savedLibraryPosts(posts, folders, selected, query, oldestFirst) 
   const matches = posts.filter(post => {
     if (selected === UNFILED_SAVED_FOLDER && folderIds.has(post._folderId)) return false;
     if (selected && selected !== UNFILED_SAVED_FOLDER && post._folderId !== selected) return false;
-    return !term || [post.title, post.content, post.authorName, post.authorUsername]
+    return !term || [post.title, post.content, post.authorName, post.authorUsername, post._bookmarkNote]
       .some(value => normalizeSearch(value).includes(term));
   });
   const publication = post => timestampToDate(post.createdAt)?.getTime() || Number(post.createdAtMillis) || 0;

@@ -13,10 +13,11 @@ async function writeCommunity(callableName, payload) {
   }
 }
 
-export function publishCommunityPost(actorUid, postId, body, poll = null) {
+export function publishCommunityPost(actorUid, postId, body, poll = null, options = {}) {
   return writeCommunity('submitModeratedPost', {
     actorUid, postId, body, title: body.slice(0, 100).trim(), userConfirmed: true, guestPublic: true,
-    ...(poll ? { poll } : {})
+    ...(poll ? { poll } : {}),
+    ...options
   });
 }
 
@@ -26,6 +27,18 @@ export function publishCommunityReply(actorUid, postId, commentId, body, guestPu
 
 export function socialAction(actorUid, action, fields = {}) {
   return writeCommunity('socialFeatures', { ...fields, actorUid, action });
+}
+
+export function readSharedCollection(ownerId, token) {
+  return writeCommunity('readSharedCollection', { ownerId, token });
+}
+
+export function readPublicProfileReplies(targetUid) {
+  return writeCommunity('readPublicProfileReplies', { targetUid });
+}
+
+export function translateCommunityText(postId, replyId, language) {
+  return writeCommunity('translateCommunityText', { postId, replyId, language });
 }
 
 export async function setCommunityFollow(targetUid, follow) {

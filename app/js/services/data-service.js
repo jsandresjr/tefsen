@@ -194,7 +194,8 @@ async function getSavedPostReferences(mode, userId) {
       return {
         postId:String(raw.postId || row.id),
         savedAtMillis:Math.max(0,savedAtMillis),
-        folderId: typeof raw.folderId === 'string' ? raw.folderId : null
+        folderId: typeof raw.folderId === 'string' ? raw.folderId : null,
+        note: typeof raw.note === 'string' ? raw.note : ''
       };
     }).filter(row => row.postId);
 
@@ -890,7 +891,8 @@ export async function getSavedCommunityPosts(mode, userId, knownPosts = []) {
     return {
       ...post,
       _savedAtMillis:Math.max(0,Number(refRow.savedAtMillis||0)),
-      _folderId: refRow.folderId || null
+      _folderId: refRow.folderId || null,
+      _bookmarkNote: refRow.note || ''
     };
   }));
 

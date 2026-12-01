@@ -1,12 +1,12 @@
 import { initFirebase, appCheck, auth } from './firebase-client.js';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=85';
-import { publishCommunityPost, setCommunityFollow, socialAction } from './services/community-write-service.js?v=83';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=87';
+import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies, translateCommunityText } from './services/community-write-service.js?v=88';
 import {
   storedPollDraft, readPollEditor, readPollDraft, validatePollDraft, pollEditorMarkup, pollMarkup,
   foldersMarkup, folderPickerMarkup, queueMentionSuggestions, insertMention
-} from './social-controls.js?v=85';
+} from './social-controls.js?v=88';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
@@ -16,9 +16,9 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=86';
+} from './services/data-service.js?v=87';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
-import { buildNotificationCenterModel } from './services/notification-service.js?v=83';
+import { buildNotificationCenterModel } from './services/notification-service.js?v=88';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
 import { buildPrivacyRequestMailto } from './services/privacy-request-service.js';
 import {
@@ -26,9 +26,11 @@ import {
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js?v=82';
-import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=86';
+import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=88';
 import { brandMark, signalArtwork } from './signal-design.js';
-import { validPublicEntryId } from './services/public-feed-model.mjs?v=86';
+import { validPublicEntryId, mergePublicFeedPage } from './services/public-feed-model.mjs?v=88';
+import { readPublicFeed } from './services/public-feed-service.js?v=88';
+import { topics, replyAudiences, ownOption, hasOutsideLink, formatCommunityText } from './services/community-options.mjs?v=87';
 import { REPORT_REASONS, buildModerationQueue } from './services/moderation-model.js';
 import { submitPostReport, getAdminCapability, listAdminReports, reviewReport } from './services/moderation-service.js?v=82';
 import {
@@ -246,6 +248,54 @@ function verifiedMark(value, role) {
 
 function currentRoute() { return routeParts()[0] || 'home'; }
 
+const topicLink = topic => ownOption(topics, topic) ? `<a class="social-secondary" href="#/topic/${topic}">${topics[topic]}</a>` : '';
+const topicsMenu = () => `<details class="social-feature-panel"><summary>Topics</summary><div class="social-thread-tools">${Object.keys(topics).map(topicLink).join('')}</div></details>`;
+let followedTopics = null;
+let privateFollowingLists = null;
+let selectedFollowingList = '';
+const linkError = 'Only Tefsen links can be posted here.';
+
+function postBodyMarkup(body, spoiler) {
+  const text = formatCommunityText(body);
+  return spoiler ? `<details><summary>${escapeHTML(spoiler)} · Show post</summary><p>${text}</p></details>` : `<p>${text}</p>`;
+}
+
+let topicVisit;
+async function renderTopic(topic, next = false, retryFollowing = false) {
+  if (!ownOption(topics, topic)) { go('home'); return; }
+  const viewer = state.user;
+  if (topicVisit?.id !== topic || topicVisit?.viewer !== viewer) topicVisit = { id: topic, viewer };
+  const visit = topicVisit;
+  const current = () => visit === topicVisit && viewer === state.user && currentRoute() === 'topic';
+  const render = () => {
+    const entries = visit.page?.entries || [];
+    const content = `<div class="social-section-heading"><h1>${topics[topic]}</h1></div>${topicsMenu()}
+      ${viewer ? `<button type="button" class="social-secondary" data-follow-topic="${topic}" ${visit.following == null ? 'disabled' : ''}>${visit.following ? 'Unfollow topic' : 'Follow topic'}</button>` : ''}
+      ${visit.followError && !visit.busy ? '<p role="status">Couldn’t check whether you follow this topic.</p><button type="button" class="social-secondary" data-retry-topic-follow>Retry follow status</button>' : ''}
+      <div class="social-feed-list">${entries.map(post => `<article class="panel"><div class="post-body"><strong>${escapeHTML(post.authorName)}</strong>${postBodyMarkup(post.body, post.spoiler)}<a href="#/post/${post.id}">Open conversation</a></div></article>`).join('')}</div>
+      ${visit.error ? '<p role="status">Couldn’t load this topic.</p><button class="social-secondary" data-retry-topic>Retry</button>' : visit.busy ? '<p role="status">Loading posts…</p>' : !entries.length ? '<p>No posts in this topic yet.</p>' : ''}
+      ${visit.page?.next && !visit.busy && !visit.error ? '<button class="social-secondary" data-load-topic>Load more</button>' : ''}`;
+    if (viewer) renderShell(content, {right:false});
+    else root.innerHTML = `<div class="public-feed"><main id="app-main" class="public-feed-main"><a href="#/home">Back to feed</a>${content}</main></div>`;
+  };
+  if (visit.busy || (visit.page && !next && !visit.error && !retryFollowing)) { render(); return; }
+  visit.busy = true;
+  visit.error = false;
+  render();
+  try {
+    const [page, followed] = await Promise.all([
+      retryFollowing && visit.page ? null : readPublicFeed(null, next ? visit.page?.next : null, null, topic),
+      viewer && visit.following == null ? socialAction(viewer.uid, 'topicList').then(result => {
+        visit.followError = false;
+        return result;
+      }).catch(() => { visit.followError = true; return null; }) : null
+    ]);
+    if (page) visit.page = mergePublicFeedPage(next ? visit.page : null, page);
+    if (followed) visit.following = followed.topics.includes(topic);
+  } catch { visit.error = true; }
+  finally { visit.busy = false; if (current()) render(); }
+}
+
 function normalizeSharedReplyLink() {
   const link = new URL(location.href);
   const replyId = link.searchParams.get('reply');
@@ -314,6 +364,10 @@ async function handleAuthChange(user) {
   replyTarget = null;
   savedFolders = [];
   activeSavedFolder = null;
+  followedTopics = null;
+  privateFollowingLists = null;
+  selectedFollowingList = '';
+  postSearchFilters = { author: '', days: 0, polls: false };
   savedLibrarySource = [];
   savedSearch = '';
   savedOldestFirst = false;
@@ -403,7 +457,7 @@ async function handleAuthChange(user) {
         const target = routeParts()[1];
         if (target && previousAuthors?.has(target) !== feed.authors.has(target)) renderRoute();
       }
-      if (currentRoute() === 'saved' && previousAuthors && [...previousAuthors].some(id => !feed.authors.has(id))) {
+      if (['saved', 'recent'].includes(currentRoute()) && previousAuthors && [...previousAuthors].some(id => !feed.authors.has(id))) {
         renderRoute();
       }
     }, () => {
@@ -413,7 +467,7 @@ async function handleAuthChange(user) {
       followerThread?.revoke();
       if (currentRoute() === 'home' && state.activeFeedTab === 'following') renderHome();
       if (currentRoute() === 'profile' && routeParts()[1]) renderRoute();
-      if (currentRoute() === 'saved') renderRoute();
+      if (['saved', 'recent'].includes(currentRoute())) renderRoute();
     });
 
     void Promise.all([
@@ -619,6 +673,202 @@ function getFilteredPosts(tab = state.activeFeedTab) {
   return posts;
 }
 
+function feedPreference(ownerId, field, fallback) {
+  if (!ownerId) return fallback;
+  try { return JSON.parse(localStorage.getItem(`tefsen.feed.${ownerId}.${field}`)) ?? fallback; }
+  catch { return fallback; }
+}
+
+function saveFeedPreference(ownerId, field, value) {
+  if (!ownerId) return false;
+  try {
+    localStorage.setItem(`tefsen.feed.${ownerId}.${field}`, JSON.stringify(value));
+    return true;
+  } catch { return false; }
+}
+
+let recentViewVersion = 0;
+async function renderRecentlyViewed() {
+  const ownerId = state.user?.uid;
+  const version = ++recentViewVersion;
+  const ids = feedPreference(ownerId, 'recent', []).filter(validPublicEntryId).slice(0, 15);
+  const heading = '<div class="social-section-heading"><h1>Recently viewed</h1><button type="button" class="social-secondary" data-route="settings/preferences">Back to preferences</button></div>';
+  if (!ids.length) {
+    renderShell(heading + emptyState('history', 'No recent posts', 'Posts you open in this browser will appear here.'), {right:false});
+    return;
+  }
+  renderShell(heading + '<p role="status">Loading recent posts…</p>', {right:false});
+  const results = await Promise.allSettled(ids.map(id => getPost(state.mode, id, { requireServer: true })));
+  if (version !== recentViewVersion || state.user?.uid !== ownerId || currentRoute() !== 'recent') return;
+  const posts = results.flatMap(result => {
+    if (result.status !== 'fulfilled' || !result.value) return [];
+    const post = result.value;
+    if (post.hidden || (state.mode !== 'demo' && post.status !== 'published')) return [];
+    if (post.visibility === 'followers' && !ownsPost(post, ownerId) &&
+        (followingFailed || (followingFeed && !followingFeed.authors.has(post.firebaseUid || post.authorId)))) return [];
+    return state.mode === 'demo' || ['public', 'followers'].includes(post.visibility) ? [post] : [];
+  });
+  const failed = results.some(result => result.status === 'rejected' && result.reason?.code !== 'permission-denied');
+  renderShell(heading + `<div class="social-thread-tools"><button type="button" class="social-secondary" data-clear-recent>Clear history</button>${failed ? '<button type="button" class="social-secondary" data-retry-recent>Retry loading recent posts</button>' : ''}</div>` +
+    (posts.length ? `<div class="social-feed-list">${posts.map(postCard).join('')}</div>` : failed ? '' : emptyState('history', 'No recent posts are available')), {right:false});
+}
+
+function communityLinkCard(row, label = row.authorName) {
+  if (!validPublicEntryId(row?.postId)) return '';
+  const suffix = validPublicEntryId(row.replyId) ? `/${encodeURIComponent(row.replyId)}` : '';
+  return `<article class="panel"><div class="post-body"><strong>${escapeHTML(label)}</strong><p>${escapeHTML(row.text)}</p><a href="#/post/${encodeURIComponent(row.postId)}${suffix}">${suffix ? 'Open reply' : 'Open conversation'}</a></div></article>`;
+}
+
+function communityDialog(title, contents) {
+  return `<div class="modal-backdrop" data-modal-backdrop><section class="modal" role="dialog" aria-modal="true" aria-label="${escapeHTML(title)}"><header class="modal-head"><h2>${escapeHTML(title)}</h2><button type="button" class="close-btn" data-close-modal aria-label="Close">${icon('close',19)}</button></header><div class="modal-body">${contents}</div></section></div>`;
+}
+
+let libraryVisit = 0;
+async function renderPostLibrary(kind) {
+  const owner = state.user?.uid;
+  const version = ++libraryVisit;
+  const scheduled = kind === 'scheduled';
+  const title = scheduled ? 'Scheduled posts' : 'Archived posts';
+  const heading = `<div class="social-section-heading"><h1>${title}</h1><a class="social-secondary" href="#/settings">Back to settings</a></div>`;
+  const current = () => owner && owner === state.user?.uid && version === libraryVisit && currentRoute() === 'library' && routeParts()[1] === kind;
+  renderShell(heading + '<p role="status">Loading posts…</p>', {right:false});
+  try {
+    const { posts } = await socialAction(owner, scheduled ? 'scheduledPosts' : 'archivedPosts');
+    if (!current()) return;
+    const rows = posts.map(row => {
+      const label = !scheduled ? 'Restore post' : row.state === 'failed' ? 'Remove failed post' : 'Cancel scheduled post';
+      const date = scheduled ? new Date(row.publishAtMillis).toLocaleString() : '';
+      return `<article class="panel"><div class="post-body"><p>${escapeHTML(row.text)}</p>${date ? `<small>${escapeHTML(date)}</small>` : ''}${row.error ? `<p class="form-error">${escapeHTML(row.error)}</p>` : ''}
+        <button type="button" class="social-secondary" data-library-post="${escapeHTML(row.postId)}" data-library-kind="${kind}">${label}</button></div></article>`;
+    });
+    renderShell(heading + (rows.length ? `<div class="social-feed-list">${rows.join('')}</div>` : '<p>No posts here yet.</p>'), {right:false});
+  } catch (error) {
+    if (current()) renderShell(heading + `<p role="alert">${escapeHTML(humanError(error))}</p><button class="social-secondary" type="button" data-library-retry="${kind}">Retry</button>`, {right:false});
+  }
+}
+
+let sharedCollectionVisit = 0;
+async function renderSharedCollection(ownerId, token) {
+  const version = ++sharedCollectionVisit;
+  const viewer = state.user;
+  const current = () => version === sharedCollectionVisit && viewer === state.user && currentRoute() === 'collection' &&
+    routeParts()[1] === ownerId && routeParts()[2] === token;
+  const display = content => {
+    if (viewer) renderShell(content, {right:false});
+    else root.innerHTML = `<div class="public-feed"><main id="app-main" class="public-feed-main"><a href="#/home">Back to feed</a>${content}</main></div>`;
+  };
+  display('<h1>Shared collection</h1><p role="status">Loading posts…</p>');
+  try {
+    const result = await readSharedCollection(ownerId, token);
+    if (current()) display(`<h1>${escapeHTML(result.name)}</h1>${result.posts.length ? `<div class="social-feed-list">${result.posts.map(row => communityLinkCard(row)).join('')}</div>` : '<p>No public posts in this collection.</p>'}`);
+  } catch (error) {
+    if (current()) display(`<h1>Shared collection</h1><p role="alert">${escapeHTML(humanError(error))}</p>`);
+  }
+}
+
+function sharingCollectionLink(ownerId, token) {
+  return `${location.origin}${location.pathname}#/collection/${encodeURIComponent(ownerId)}/${encodeURIComponent(token)}`;
+}
+
+async function renderGuestProfileReplies(profileId) {
+  const current = () => !state.user && currentRoute() === 'profile' && routeParts()[1] === profileId && routeParts()[2] === 'replies';
+  const display = content => { root.innerHTML = `<div class="public-feed"><main id="app-main" class="public-feed-main"><a href="#/home">Back to feed</a>${content}</main></div>`; };
+  display('<h1>Public replies</h1><p role="status">Loading replies…</p>');
+  try {
+    const result = await readPublicProfileReplies(profileId);
+    if (current()) display(`<h1>${result.profileName ? `Replies by ${escapeHTML(result.profileName)}` : 'Public replies'}</h1>${result.replies.map(row => communityLinkCard(row, `Reply to ${row.authorName}`)).join('') || '<p>No public replies available.</p>'}`);
+  } catch (error) {
+    if (current()) display(`<h1>Public replies</h1><p role="alert">${escapeHTML(humanError(error))}</p>`);
+  }
+}
+
+async function openCollectionSharing(folderId, update) {
+  const owner = state.user;
+  const folder = savedFolders.find(item => item.id === folderId);
+  if (!folder || !owner || state.mode !== 'firebase') return;
+  modalRoot.innerHTML = communityDialog('Share collection', '<p role="status" data-sharing-loading>Loading sharing settings…</p>');
+  const loading = modalRoot.querySelector('[data-sharing-loading]');
+  try {
+    const result = await socialAction(owner.uid, 'collectionSharing', { folderId, ...(typeof update === 'boolean' ? { enabled:update } : {}) });
+    if (!loading.isConnected || state.user !== owner) return;
+    const link = result.shareToken && sharingCollectionLink(result.ownerId, result.shareToken);
+    modalRoot.innerHTML = communityDialog(`Share ${folder.name}`, `<p>Anyone with the link can view public Tefsen posts in this folder. Bookmark notes stay private.</p>
+      <div class="social-thread-tools">${link ? `<button type="button" class="social-secondary" data-copy-collection="${escapeHTML(link)}">Copy link</button>` : ''}
+      <button type="button" class="social-secondary" data-set-collection="${escapeHTML(folderId)}" data-collection-enabled="${!link}">${link ? 'Stop sharing' : 'Enable sharing'}</button></div>`);
+  } catch (error) {
+    if (loading.isConnected) loading.textContent = humanError(error);
+  }
+}
+
+let listsModal;
+function drawFollowingLists() {
+  const context = listsModal;
+  if (!context || state.user !== context.viewer) return;
+  const { target, error, rows, busy, editing } = context;
+  modalRoot.innerHTML = communityDialog('Private following lists', `
+    ${error ? `<p role="alert" class="form-error">${escapeHTML(error)}</p>` : ''}
+    <form class="form-grid" data-following-list-form>
+      <label>${editing ? 'Rename list' : 'New list name'} <input class="input" name="name" maxlength="40" required value="${escapeHTML(editing?.name)}" ${busy ? 'disabled' : ''}></label>
+      <button type="submit" class="social-secondary" ${busy ? 'disabled' : ''}>${editing ? 'Save name' : 'Create list'}</button>
+    </form>
+    <div class="social-feed-list">${rows.map(list => {
+      const member = target && list.members.includes(target);
+      return `<article class="panel"><div class="post-body"><strong>${escapeHTML(list.name)}</strong>
+        <div class="social-thread-tools">${target
+          ? `<button type="button" class="social-secondary" data-list-member="${escapeHTML(list.id)}" data-list-enable="${!member}" ${busy ? 'disabled' : ''}>${member ? 'Remove from list' : 'Add to list'}</button>`
+          : `<button type="button" class="social-secondary" data-list-rename="${escapeHTML(list.id)}" ${busy ? 'disabled' : ''}>Rename</button>
+             <button type="button" class="social-secondary" data-list-delete="${escapeHTML(list.id)}" ${busy ? 'disabled' : ''}>Delete</button>`}</div></div></article>`;
+    }).join('')}</div>`);
+}
+async function loadFollowingLists(action, fields = {}) {
+  const context = listsModal;
+  if (!context || context.busy || state.user !== context.viewer) return;
+  context.busy = true;
+  context.error = '';
+  drawFollowingLists();
+  const marker = modalRoot.querySelector('[data-following-list-form]');
+  try {
+    if (action) await socialAction(context.viewer.uid, action, fields);
+    const result = await socialAction(context.viewer.uid, 'followingLists');
+    if (state.user !== context.viewer) return;
+    context.rows = result.lists;
+    privateFollowingLists = result.lists;
+    if (!privateFollowingLists.some(list => list.id === selectedFollowingList)) selectedFollowingList = '';
+    if (action === 'followingListSave') context.editing = null;
+    if (currentRoute() === 'home') void renderHome();
+  } catch (error) {
+    context.error = humanError(error);
+  } finally {
+    context.busy = false;
+    if (listsModal === context && marker?.isConnected) drawFollowingLists();
+  }
+}
+async function openFollowingLists(target = null) {
+  if (!state.user || state.mode !== 'firebase') return;
+  listsModal = { viewer: state.user, target, rows: privateFollowingLists || [], busy: false, editing: null, error: '' };
+  await loadFollowingLists();
+}
+
+function openTranslation(postId, replyId = '') {
+  if (state.mode !== 'firebase' || !state.user) return;
+  modalRoot.innerHTML = communityDialog('Translate', `<form class="form-grid" data-translation-form="${escapeHTML(postId)}" data-translation-reply="${escapeHTML(replyId)}">
+    <label>Translate to <select class="select" name="language"><option value="si">සිංහල</option><option value="ta">தமிழ்</option><option value="en">English</option></select></label>
+    <p data-translation-result role="status"></p><button class="btn btn-primary" type="submit">Translate</button></form>`);
+}
+
+async function handleTranslation(form) {
+  const result = form.querySelector('[data-translation-result]');
+  const button = form.querySelector('button[type="submit"]');
+  await withButton(button, async () => {
+    const viewer = state.user;
+    result.textContent = 'Translating…';
+    try {
+      const response = await translateCommunityText(form.dataset.translationForm, form.dataset.translationReply || null, new FormData(form).get('language'));
+      if (form.isConnected && viewer === state.user) result.textContent = response.text;
+    } catch (error) { if (form.isConnected && viewer === state.user) result.textContent = humanError(error); }
+  });
+}
+
 function postCard(post) {
   const liked = reactionState.liked.has(post.id);
   const saved = reactionState.saved.has(post.id);
@@ -639,11 +889,15 @@ function postCard(post) {
       <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="Post options">${icon('more',20)}</button>
     </header>
     <div class="post-body" data-route="post/${encodeURIComponent(post.id)}" role="link" tabindex="0" aria-label="Read post">
-      ${heading ? `<h3>${escapeHTML(heading)}</h3>` : ''}
-      <p>${nl2br((body || title).slice(0,620))}${(body || title).length > 620 ? '…' : ''}</p>
+      ${post.ama === true ? '<small>Ask me anything</small>' : ''}
+      ${post.seriesTitle ? `<small>Series · ${escapeHTML(post.seriesTitle)}</small>` : ''}
+      ${post.quotedPostId ? '<small>Quotes a Tefsen post</small>' : ''}
+      ${heading && !post.spoiler ? `<h3>${escapeHTML(heading)}</h3>` : ''}
+      ${post.spoiler ? `<p>${escapeHTML(post.spoiler)} · Open to reveal</p>` : `<p>${formatCommunityText((body || title).slice(0,620))}${(body || title).length > 620 ? '…' : ''}</p>`}
       ${Array.isArray(post.poll?.options) ? '<small class="social-subtle">Poll · Open post to vote or see results</small>' : ''}
       ${(body || title).length > 620 ? '<span class="social-read-more">Read more</span>' : ''}
     </div>
+    ${topicLink(post.topic)}
     <footer class="post-actions">
       <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-pressed="${liked}" aria-label="Like post">${icon('heart',21)}<span class="action-count">${formatCount(post.likeCount)}</span></button>
       <button class="action-btn" data-route="post/${encodeURIComponent(post.id)}" aria-label="Read replies">${icon('comment',20)}<span class="action-count">${formatCount(post.commentCount)}</span></button>
@@ -653,15 +907,39 @@ function postCard(post) {
   </article>`;
 }
 async function renderHome() {
+  if (state.mode === 'firebase' && state.user && followedTopics === null) {
+    const viewer = state.user;
+    followedTopics = [];
+    void socialAction(viewer.uid, 'topicList').then(result => {
+      if (state.user !== viewer) return;
+      followedTopics = Array.isArray(result.topics) ? result.topics : [];
+      if (followedTopics.length && currentRoute() === 'home') void renderHome();
+    }).catch(() => {});
+  }
   const following = state.activeFeedTab === 'following';
+  if (following && state.user && state.mode === 'firebase' && privateFollowingLists === null) {
+    const viewer = state.user;
+    privateFollowingLists = [];
+    void socialAction(viewer.uid, 'followingLists').then(({ lists }) => {
+      if (state.user !== viewer) return;
+      privateFollowingLists = lists;
+      if (currentRoute() === 'home') void renderHome();
+    }).catch(() => {});
+  }
+  const filterList = privateFollowingLists?.find(list => list.id === selectedFollowingList);
+  const members = filterList ? new Set(filterList.members) : null;
   const publicPosts = getFilteredPosts(state.activeFeedTab === 'trending' ? 'trending' : 'recent');
-  const posts = following ? [
+  const feed = following ? [
     ...new Map([
       ...publicPosts.filter(post => followingFeed?.authors.has(post.firebaseUid || post.authorId)),
       ...(followingFeed?.posts || [])
     ].map(post => [post.id, post])).values()
   ].sort((a, b) => (timestampToDate(b.createdAt)?.getTime() || b.createdAtMillis || 0) -
     (timestampToDate(a.createdAt)?.getTime() || a.createdAtMillis || 0)) : publicPosts;
+  const hiddenPosts = new Set(feedPreference(state.user?.uid, 'hidden', []));
+  const mutedWords = feedPreference(state.user?.uid, 'words', []).map(word => word.toLowerCase());
+  const posts = feed.filter(post => (!following || !members || members.has(post.firebaseUid || post.authorId)) && !hiddenPosts.has(post.id) && !mutedWords.some(word =>
+    String(post.title || '').toLowerCase().includes(word) || String(post.content || '').toLowerCase().includes(word)));
   let cards;
   if (following && followingFailed) {
     cards = '<section class="social-empty" role="status"><h2>Couldn’t load your Following feed</h2><p>Check your connection and reload the page.</p></section>';
@@ -679,7 +957,9 @@ async function renderHome() {
       <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">Public feed</button>
       <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">Following</button>
     </div>
-    ${following ? '' : feedIntroMarkup(true)}
+    ${following && state.mode === 'firebase' ? `<div class="social-thread-tools">${privateFollowingLists?.length ? `<label>Show <select class="select" data-following-list-filter><option value="">All following</option>${privateFollowingLists.map(list => `<option value="${escapeHTML(list.id)}" ${list.id === selectedFollowingList ? 'selected' : ''}>${escapeHTML(list.name)}</option>`).join('')}</select></label>` : ''}<button type="button" class="social-secondary" data-following-lists>Manage lists</button></div>` : ''}
+    ${following ? '' : feedIntroMarkup(true) + topicsMenu()}
+    ${followedTopics?.length ? `<div class="social-thread-tools" aria-label="Followed topics">${followedTopics.map(topicLink).join('')}</div>` : ''}
     ${following && followingFeed?.partial ? '<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>' : ''}
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
@@ -693,7 +973,8 @@ function drawSavedLibraryResults() {
   const actions = root.querySelector('[data-folder-actions]');
   if (actions) actions.hidden = !savedFolders.some(folder => folder.id === activeSavedFolder);
   if (posts.length) {
-    list.innerHTML = posts.map(post => `<div>${postCard(post)}${folderPickerMarkup(post, savedFolders)}</div>`).join('');
+    list.innerHTML = posts.map(post => `<div>${postCard(post)}${folderPickerMarkup(post, savedFolders)}${state.mode === 'firebase' ?
+      `<div class="social-thread-tools">${post._bookmarkNote ? `<small>${escapeHTML(post._bookmarkNote)}</small>` : ''}<button type="button" class="social-secondary" data-bookmark-note="${escapeHTML(post.id)}">${post._bookmarkNote ? 'Edit private note' : 'Add private note'}</button></div>` : ''}</div>`).join('');
   } else if (savedSearch.trim()) {
     list.innerHTML = emptyState('search', 'No matching posts', 'Try another keyword, name, or @username.');
   } else if (activeSavedFolder === UNFILED_SAVED_FOLDER) {
@@ -731,7 +1012,7 @@ async function renderSavedCommunity() {
       renderShell(`${demoBanner()}<section class="social-saved" data-saved-library="${escapeHTML(viewer)}">
         <div class="social-section-heading"><h1>Saved posts</h1></div>${profileTabs('saved')}
         <div class="social-folder-controls">
-          <label>Search your library <input class="input" type="search" data-saved-search value="${escapeHTML(savedSearch)}" placeholder="Post text, name or @username"></label>
+          <label>Search your library <input class="input" type="search" data-saved-search value="${escapeHTML(savedSearch)}" placeholder="Post text, name, or note"></label>
           <label>Sort by <select class="select" data-saved-sort>
             <option value="newest" ${savedOldestFirst ? '' : 'selected'}>Newest posts</option>
             <option value="oldest" ${savedOldestFirst ? 'selected' : ''}>Oldest posts</option>
@@ -766,6 +1047,35 @@ function openSavedFolderDialog(action) {
       <input class="input" name="name" maxlength="40" required value="${escapeHTML(action === 'folderRename' ? folder.name : '')}"></label>`}
     <p class="form-error" data-folder-error></p><button class="btn ${removing ? 'btn-danger' : 'btn-primary'}" type="submit">${removing ? 'Delete folder' : 'Save'}</button>
     </form></div></section></div>`;
+}
+
+function openBookmarkNote(postId) {
+  const post = savedLibrarySource.find(row => row.id === postId);
+  if (!post) return;
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal">
+    <header class="modal-head"><h2>Private bookmark note</h2><button type="button" class="close-btn" data-close-modal aria-label="Close">${icon('close',19)}</button></header>
+    <form class="form-grid modal-body" data-bookmark-form="${escapeHTML(postId)}">
+      <label>Your note <textarea class="textarea" name="note" maxlength="300">${escapeHTML(post._bookmarkNote || '')}</textarea></label>
+      <p class="form-error" role="status"></p><button class="btn btn-primary" type="submit">Save note</button>
+    </form></section></div>`;
+}
+
+async function saveBookmarkNote(form) {
+  const user = state.user;
+  if (!user || currentRoute() !== 'saved' || form.dataset.pending) return;
+  form.dataset.pending = 'true';
+  const postId = form.dataset.bookmarkForm;
+  const note = form.elements.namedItem('note').value;
+  await withButton(form.querySelector('button[type="submit"]'), async () => {
+    try {
+      const result = await socialAction(user.uid, 'bookmarkNote', { postId, note });
+      if (state.user !== user || currentRoute() !== 'saved') return;
+      savedLibrarySource = savedLibrarySource.map(post => post.id === postId ? { ...post, _bookmarkNote: result.note } : post);
+      if (form.isConnected) modalRoot.innerHTML = '';
+      drawSavedLibraryResults();
+    } catch (error) { form.querySelector('.form-error').textContent = humanError(error); }
+    finally { delete form.dataset.pending; }
+  });
 }
 
 async function handleSavedFolderForm(form) {
@@ -829,6 +1139,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
     renderShell(emptyState('info','Post unavailable','It may have been removed or you may not have permission to view it.'));
   };
   if (!post) return unavailable();
+  if (post.status === 'archived') return unavailable();
 
   const followersOnly = post.visibility === 'followers';
   if (followersOnly) {
@@ -843,12 +1154,23 @@ async function renderPostDetail(postId, focusReplyId = '') {
   if (!followersOnly && legacyStory && (post.status !== 'published' || post.visibility !== 'public') &&
       post.authorId !== userId && !adminCapability) return unavailable();
 
+  if (validPublicEntryId(postId)) {
+    const visits = feedPreference(userId, 'recent', []).filter(id => id !== postId);
+    saveFeedPreference(userId, 'recent', [postId, ...visits].slice(0, 15));
+  }
+
   currentComments = [];
   const title = String(post.title || '').trim();
   const body = String(post.content || '').trim();
   const heading = body ? communityPostTitle(title, body) : '';
   const own = ownsPost(post, userId);
-  const tools = { thread: null, pinned: false, busy: false, error: '' };
+  const readKey = `seen.${postId}`;
+  let readThrough = feedPreference(userId, readKey, null);
+  const replyTime = reply => timestampToDate(reply.createdAt)?.getTime() || reply.createdAtMillis || 0;
+  const newestReplyTime = () => currentComments.reduce((newest, reply) => Math.max(newest, replyTime(reply)), 0);
+  const firstUnread = () => readThrough == null ? null : currentComments.reduce((earliest, reply) =>
+    replyTime(reply) > readThrough && reply.authorId !== userId && (!earliest || replyTime(reply) < replyTime(earliest)) ? reply : earliest, null);
+  const tools = { thread: null, pinned: false, busy: false, error: '', likes: null, replySort: 'oldest', context: null };
   let highlighted = false;
   function renderPoll() {
     if (!isCurrent()) return;
@@ -875,13 +1197,15 @@ async function renderPostDetail(postId, focusReplyId = '') {
   async function loadTools() {
     if (state.mode !== 'firebase') return;
     try {
-      const [thread, pin] = await Promise.all([
+      const [thread, pin, likes] = await Promise.all([
         socialAction(userId, 'thread', { postId }),
-        own ? socialAction(userId, 'pinGet', { targetUid: userId }).catch(() => null) : null
+        own ? socialAction(userId, 'pinGet', { targetUid: userId }).catch(() => null) : null,
+        socialAction(userId, 'replyLikes', { postId }).catch(() => null)
       ]);
       if (!isCurrent()) return;
       tools.thread = thread;
       tools.pinned = pin?.postId === postId;
+      tools.likes = likes ? new Set(likes.replyIds) : null;
       tools.error = '';
     } catch (error) {
       if (!isCurrent()) return;
@@ -900,27 +1224,51 @@ async function renderPostDetail(postId, focusReplyId = '') {
     replyFocusBeforeLoad = null;
     const liked = reactionState.liked.has(post.id), saved = reactionState.saved.has(post.id);
     const guestVisible = !followersOnly && post.guestPublic === true;
+    const audience = tools.thread?.replyAudience || post.replyAudience || 'everyone';
+    const pinnedReplyId = tools.thread && 'pinnedReplyId' in tools.thread ? tools.thread.pinnedReplyId : post.pinnedReplyId;
+    const author = post.firebaseUid || post.authorId;
+    const answered = new Set(currentComments.filter(reply => (reply.firebaseUid || reply.authorId) === author).map(reply => reply.replyToId));
+    const unanswered = reply => !reply.replyToId && (reply.firebaseUid || reply.authorId) !== author && !answered.has(reply.id);
+    const replies = [...currentComments].sort((a, b) => {
+      const pinnedOrder = Number(b.id === pinnedReplyId) - Number(a.id === pinnedReplyId);
+      if (pinnedOrder) return pinnedOrder;
+      if (tools.replySort === 'likes') return (b.likeCount || 0) - (a.likeCount || 0) || replyTime(a) - replyTime(b);
+      if (tools.replySort === 'unanswered') return Number(unanswered(b)) - Number(unanswered(a)) || replyTime(a) - replyTime(b);
+      return tools.replySort === 'newest' ? replyTime(b) - replyTime(a) : replyTime(a) - replyTime(b);
+    });
+    const { quote, link, series = [] } = tools.context || {};
+    const otherPosts = series.filter(row => row.postId !== postId);
+    const replyOrders = { oldest: 'Oldest', newest: 'Newest', likes: 'Most liked', ...(post.ama ? { unanswered: 'Unanswered questions' } : {}) };
     const { target, label } = replyContext();
     const content = `<div class="social-conversation-header"><button type="button" class="public-icon" data-back aria-label="Back">${icon('arrow-left',22)}</button><h1>Conversation</h1><button type="button" class="public-icon" data-jump-replies aria-label="Jump to replies">${icon('comment',21)}</button></div>
       <div class="signal-panel public-conversation">
       <div class="public-conversation-label">${signalArtwork()}${icon(followersOnly ? 'lock' : guestVisible ? 'globe' : 'message', 15)} ${followersOnly ? 'Followers only' : guestVisible ? 'Public post' : 'Original post'}</div>
       <article class="panel detail-card">
         <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)}${relativeTime(post.createdAt)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
-        <div class="post-body">${heading ? `<h2>${escapeHTML(heading)}</h2>` : ''}<p>${nl2br(body || title)}</p></div>
+        <div class="post-body">${post.ama ? '<small>Ask me anything</small>' : ''}${post.seriesTitle ? `<small>Series · ${escapeHTML(post.seriesTitle)}</small>` : ''}${heading && !post.spoiler ? `<h2>${escapeHTML(heading)}</h2>` : ''}${postBodyMarkup(post.spoiler && heading ? `${heading}\n\n${body}` : body || title, post.spoiler)}${topicLink(post.topic)}</div>
         <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="Like post" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="Replies"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(currentComments.length || post.commentCount)}</span></button>${followersOnly ? '' : `<button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?'Saved':'Save'}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>Share</button>`}</footer>
       </article></div>
+      ${quote ? communityLinkCard(quote, `Quoted post · ${quote.authorName}`) : tools.context && post.quotedPostId ? '<p>Quoted post unavailable.</p>' : ''}
+      ${link && !post.spoiler && link.postId !== quote?.postId ? communityLinkCard(link, `Tefsen link · ${link.authorName}`) : ''}
+      ${otherPosts.length ? `<details><summary>More from this series</summary>${otherPosts.map(row => communityLinkCard(row)).join('')}</details>` : ''}
+      ${guestVisible && !post.spoiler && state.mode === 'firebase' ? `<button type="button" class="social-secondary" data-translate-post="${escapeHTML(postId)}">Translate post</button>` : ''}
       <div data-thread-poll></div>
       ${tools.thread ? `<div class="social-thread-tools">
         <button class="social-secondary" type="button" data-thread-action="mute">${tools.thread.muted ? 'Unmute conversation' : 'Mute conversation'}</button>
+        <button class="social-secondary" type="button" data-thread-action="follow-thread">${tools.thread.following ? 'Unfollow conversation' : 'Follow conversation'}</button>
         ${own ? `<button class="social-secondary" type="button" data-thread-action="pin">${tools.pinned ? 'Unpin from profile' : 'Pin to profile'}</button>` : ''}</div>` : ''}
+      ${own && tools.thread ? `<div class="social-thread-tools" role="group" aria-label="Who can reply">${Object.entries(replyAudiences).map(([id,label]) => `<button type="button" class="social-secondary" data-thread-action="reply-audience" data-audience="${id}" aria-pressed="${audience === id}">${label}</button>`).join('')}</div>` : ''}
       ${tools.error ? `<p role="status">${escapeHTML(tools.error)}</p>${!tools.thread ? '<button type="button" class="social-secondary" data-thread-action="retry">Retry conversation tools</button>' : ''}` : ''}
       <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? 'Public replies' : 'Replies'}</h2><span class="social-reply-count" aria-label="${currentComments.length} replies">${currentComments.length}</span></div>
-      <div class="social-reply-list">${currentComments.length ? currentComments.map(answer => answerCard(answer, replyIndex.get(answer.replyToId), guestVisible && validPublicEntryId(postId))).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
+      ${firstUnread() ? '<button type="button" class="social-secondary" data-jump-unread>Jump to unread replies</button>' : ''}
+      ${replies.length > 1 ? `<label>Sort replies <select class="select" data-reply-sort>${Object.entries(replyOrders).map(([value,label]) => `<option value="${value}" ${value === tools.replySort ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` : ''}
+      <div class="social-reply-list">${replies.length ? replies.map(answer => answerCard(answer, replyIndex.get(answer.replyToId), guestVisible && validPublicEntryId(postId), own && Boolean(tools.thread), answer.id === pinnedReplyId, tools.likes?.has(answer.id), audience === 'closed', guestVisible && !post.spoiler && state.mode === 'firebase')).join('') : emptyState('comment','No replies yet','Be the first to reply.')}</div>
+      ${audience === 'closed' ? '<p class="social-subtle">Replies are closed.</p>' : audience === 'following' ? '<p class="social-subtle">The author allows replies from people they follow.</p>' : ''}
       <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-comment-owner="${escapeHTML(userId)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(target || '')}">
         <div class="social-reply-context" data-reply-context ${target ? '' : 'hidden'}><span>${escapeHTML(label)}</span><button type="button" class="social-secondary" data-clear-reply-target>Clear</button></div>
-        <textarea class="textarea" name="content" aria-label="Your reply" placeholder="${guestVisible ? 'Public reply' : 'Write a reply'}" required maxlength="1000">${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea>
+        <textarea class="textarea" name="content" aria-label="Your reply" placeholder="${guestVisible ? 'Public reply' : 'Write a reply'}" required maxlength="1000" ${audience === 'closed' ? 'disabled' : ''}>${escapeHTML(loadDraft(localStorage, state.user.uid, post.id))}</textarea>
         <div class="social-mention-results" data-mention-results aria-label="Suggested people"></div>
-        <div class="social-reply-actions"><small>${guestVisible ? 'Anyone can read your reply.' : 'Be clear and respectful.'}</small><button class="signal-primary" type="submit">Send ${icon('send',17)}</button></div>
+        <div class="social-reply-actions"><small>${guestVisible ? 'Anyone can read your reply.' : 'Be clear and respectful.'}</small><button class="signal-primary" type="submit" ${audience === 'closed' ? 'disabled' : ''}>Send ${icon('send',17)}</button></div>
       </form></section>`;
     renderShell(content);
     renderPoll();
@@ -937,6 +1285,21 @@ async function renderPostDetail(postId, focusReplyId = '') {
   let replyIndex = new Map();
   activeThreadTools = {
     focusReply,
+    jumpUnread() {
+      const reply = firstUnread();
+      if (!reply || !isCurrent()) return;
+      readThrough = newestReplyTime();
+      const previous = feedPreference(userId, readKey, 0);
+      saveFeedPreference(userId, readKey, Math.max(previous, readThrough));
+      draw();
+      focusReply(reply.id);
+    },
+    sort(order) {
+      if (!isCurrent()) return;
+      tools.replySort = order;
+      draw();
+      root.querySelector('[data-reply-sort]')?.focus({ preventScroll: true });
+    },
     async update(button, action) {
       if (!isCurrent() || tools.busy) return;
       tools.busy = true;
@@ -948,6 +1311,21 @@ async function renderPostDetail(postId, focusReplyId = '') {
           if (action === 'mute') {
             const result = await socialAction(userId, 'mute', { postId, enabled: !tools.thread.muted });
             tools.thread.muted = result.muted;
+          } else if (action === 'follow-thread') {
+            const result = await socialAction(userId, 'threadFollow', { postId, enabled: !tools.thread.following });
+            tools.thread.following = result.following;
+          } else if (action === 'reply-audience' && own) {
+            const result = await socialAction(userId, 'replyAudience', { postId, audience: button.dataset.audience });
+            tools.thread.replyAudience = result.replyAudience;
+          } else if (action === 'pin-reply' && own) {
+            const result = await socialAction(userId, 'replyPin', { postId, replyId: button.dataset.pinReply || null });
+            tools.thread.pinnedReplyId = result.pinnedReplyId;
+          } else if (action === 'like-reply' && tools.likes) {
+            const replyId = button.dataset.likeReply;
+            const result = await socialAction(userId, 'replyLike', { postId, replyId, enabled: !tools.likes.has(replyId) });
+            if (result.liked) tools.likes.add(replyId); else tools.likes.delete(replyId);
+            const reply = replyIndex.get(replyId);
+            if (reply) reply.likeCount = result.count;
           } else if (action === 'pin' && own) {
             const result = await socialAction(userId, 'pinSet', { postId: tools.pinned ? null : postId, expectedPostId: postId });
             tools.pinned = result.postId === postId;
@@ -977,9 +1355,18 @@ async function renderPostDetail(postId, focusReplyId = '') {
   };
   draw();
   void loadTools();
+  if (state.mode === 'firebase' && (post.quotedPostId || post.seriesTitle || /tefsen\.com\//i.test(body))) {
+    void socialAction(userId, 'postContext', { postId }).then(result => {
+      if (isCurrent()) { tools.context = result; draw(); }
+    }).catch(() => {});
+  }
   stopComments = subscribeComments(state.mode, postId, comments => {
     if (!isCurrent()) return;
     currentComments = comments;
+    if (readThrough === null) {
+      readThrough = newestReplyTime();
+      saveFeedPreference(userId, readKey, readThrough);
+    }
     replyIndex = new Map(comments.map(reply => [reply.id, reply]));
     draw();
   }, error => {
@@ -989,7 +1376,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
   }, { confirmedOnly: followersOnly, linkedReplyId: validPublicEntryId(focusReplyId) ? focusReplyId : null });
 }
 
-function answerCard(answer, parent, shareable) {
+function answerCard(answer, parent, shareable, canPin, pinned, liked, closed, translatable) {
   const user = { fullName: answer.authorName || answer.userName || 'Tefsen User', photoUrl: answer.authorPhotoUrl || answer.profileImageUrl || '' };
   const authorId = answer.authorId || answer.userId || answer.uid || '';
   const avatarHtml = authorId ? `<button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(authorId)}">${avatar(user,'sm')}</button>` : avatar(user,'sm');
@@ -999,7 +1386,10 @@ function answerCard(answer, parent, shareable) {
   const share = shareable && answer.guestPublic === true && answer.hidden !== true &&
     answer.visibilityStatus === 'VISIBLE' && validPublicEntryId(answer.id)
     ? `<button type="button" class="social-secondary" data-share-reply="${answer.id}">Copy reply link</button>` : '';
-  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1"><header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt)}</small></div></header>${context}<p>${nl2br(answer.content || answer.text || '')}</p><div class="social-thread-tools"><button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">Reply</button>${share}</div></article>`;
+  const translate = translatable && validPublicEntryId(answer.id) && answer.guestPublic === true
+    ? `<button type="button" class="social-secondary" data-translate-reply="${answer.id}">Translate reply</button>` : '';
+  const like = liked === undefined ? '' : `<button type="button" class="social-secondary" data-thread-action="like-reply" data-like-reply="${escapeHTML(answer.id)}" aria-pressed="${liked}">${liked ? 'Unlike' : 'Like'} · ${formatCount(answer.likeCount || 0)}</button>`;
+  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1">${pinned ? '<small>Pinned reply</small>' : ''}<header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt)}</small></div></header>${context}<p>${formatCommunityText(answer.content || answer.text || '')}</p><div class="social-thread-tools">${closed ? '' : `<button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">Reply</button>`}${like}${share}${translate}${canPin ? `<button type="button" class="social-secondary" data-thread-action="pin-reply" data-pin-reply="${pinned ? '' : escapeHTML(answer.id)}">${pinned ? 'Unpin reply' : 'Pin reply'}</button>` : ''}</div></article>`;
 }
 
 async function refreshNotificationCenterData() {
@@ -1073,7 +1463,7 @@ function profileTabs(current = 'posts') {
   </nav>`;
 }
 
-async function renderProfile(userId = '') {
+async function renderProfile(userId = '', activity = '') {
   const currentUserId = state.user.uid;
   const version = ++profileRenderVersion;
   const own = !userId || userId === currentUserId;
@@ -1089,8 +1479,17 @@ async function renderProfile(userId = '') {
   }
   const followLabel = { none: 'Follow', following: 'Unfollow', requested: 'Cancel follow request' }[followStatus];
   const followPending = followRequests.has(`${currentUserId}:${userId}`);
+  const publicReplies = state.mode === 'firebase' && profile?.isPrivate !== true;
+  const showReplies = publicReplies && activity === 'replies';
+  const activityUid = profile?.uid || userId || currentUserId;
+  const profilePath = `profile/${encodeURIComponent(activityUid)}`;
+  let replyRows = null;
+  if (showReplies) {
+    replyRows = (await socialAction(currentUserId, 'profileReplies', { targetUid: activityUid }).catch(() => null))?.replies ?? null;
+    if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
+  }
   let pinned = null;
-  if (profile?.uid && state.mode === 'firebase') {
+  if (!showReplies && profile?.uid && state.mode === 'firebase') {
     const pin = await socialAction(currentUserId, 'pinGet', { targetUid: profile.uid }).catch(() => null);
     if (pin?.postId) pinned = await getPost(state.mode, pin.postId, { requireServer: true }).catch(() => null);
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
@@ -1117,8 +1516,9 @@ async function renderProfile(userId = '') {
         <div class="social-profile-actions">
           ${profile?.isPrivate === true ? `<span>${icon('lock', 13)} Private</span>` : ''}
           ${followLabel ? `<button class="social-secondary" type="button" data-profile-follow="${escapeHTML(userId)}" data-follow-action="${followStatus === 'none'}" ${followPending ? 'disabled' : ''}>${followPending ? 'Please wait…' : followLabel}</button>` : ''}
+          ${followStatus === 'following' ? `<button type="button" class="social-secondary" data-following-lists="${escapeHTML(userId)}">Manage lists</button>` : ''}
           ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} Edit profile</button>`
-            : '<button class="social-secondary" type="button" data-profile-activity-jump>View posts</button>'}
+            : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? 'replies' : 'posts'}</button>`}
         </div>
       </div>
       <div class="social-profile-details">
@@ -1129,9 +1529,11 @@ async function renderProfile(userId = '') {
       </div>
     </div>
     ${own?`<button type="button" data-route="subscription" class="social-plus-card"><span>${icon('check',24)}</span><span><strong>Tefsen Verification</strong><small>Explore badges and longer posts.</small></span>${icon('arrow-right',20)}</button>`:''}
+    ${publicReplies ? `<nav class="social-thread-tools" aria-label="Profile activity"><a class="social-secondary" href="#/${profilePath}" ${showReplies ? '' : 'aria-current="page"'}>Posts</a><a class="social-secondary" href="#/${profilePath}/replies" ${showReplies ? 'aria-current="page"' : ''}>Replies</a></nav>` : ''}
     <div class="social-feed-list" id="profile-public-activity">
-      ${pinned ? `<section aria-label="Pinned post"><p class="social-subtle">Pinned post</p>${postCard(pinned)}</section>` : ''}
-      ${posts.length ? posts.map(postCard).join('') : pinned ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?'<button class="social-secondary" type="button" data-action="compose">Create your first post</button>':''}</section>`}
+      ${showReplies ? (replyRows === null ? '<p>Couldn’t load public replies.</p><button type="button" class="social-secondary" data-retry-profile-replies>Retry</button>' : replyRows.map(row => communityLinkCard(row, `Reply to ${row.authorName}`)).join('') || '<p>No public replies yet.</p>') :
+        `${pinned ? `<section aria-label="Pinned post"><p class="social-subtle">Pinned post</p>${postCard(pinned)}</section>` : ''}
+        ${posts.length ? posts.map(postCard).join('') : pinned ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?'<button class="social-secondary" type="button" data-action="compose">Create your first post</button>':''}</section>`}`}
     </div>
   </section>`;
   renderShell(content,{right:false});
@@ -1253,9 +1655,12 @@ function renderSettings() {
   const tabButton = (id, label) => `<button class="${settingsTab === id ? 'active' : ''}" type="button" data-settings-tab="${id}" role="tab" aria-selected="${settingsTab === id}">${label}</button>`;
   const panelClass = id => `settings25-panel ${settingsTab === id ? 'active' : ''}`;
   const providerIsPassword = model.identity.provider === 'Email and password';
+  const hiddenPostCount = feedPreference(state.user?.uid, 'hidden', []).length;
+  const mutedWords = feedPreference(state.user?.uid, 'words', []).join(', ');
 
   const overview = `
     <section class="${panelClass('overview')}" data-settings-panel="overview" role="tabpanel">
+      ${state.mode === 'firebase' ? '<article class="settings25-card"><div class="settings25-card-head"><h2>Your posts</h2></div><div class="social-thread-tools"><a class="social-secondary" href="#/library/scheduled">Scheduled posts</a><a class="social-secondary" href="#/library/archive">Archived posts</a></div></article>' : ''}
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>Account overview</h2><p>Your private account controls are kept separate from your public profile.</p></div><button class="btn btn-secondary" type="button" data-route="profile">Open public profile</button></div>
         <div class="settings25-identity">
@@ -1275,6 +1680,16 @@ function renderSettings() {
 
   const preferences = `
     <section class="${panelClass('preferences')}" data-settings-panel="preferences" role="tabpanel">
+      <article class="settings25-card">
+        <div class="settings25-card-head"><div><h2>Recently viewed</h2><p>Reopen posts you viewed in this browser.</p></div><button type="button" class="btn btn-secondary" data-route="recent">View history</button></div>
+      </article>
+      <article class="settings25-card">
+        <div class="settings25-card-head"><div><h2>Feed preferences</h2><p>These settings apply to your feeds in this browser.</p></div></div>
+        <form class="settings25-form" data-feed-preferences>
+          <div class="field"><label for="feed-muted-words">Muted words and phrases</label><textarea class="textarea" id="feed-muted-words" name="words" maxlength="4100">${escapeHTML(mutedWords)}</textarea><small>Separate up to 50 words or phrases with commas.</small></div>
+          <div class="social-thread-tools"><button type="submit" class="btn btn-primary">Save</button>${hiddenPostCount ? `<button type="button" class="btn btn-secondary" data-restore-hidden>Restore hidden posts (${hiddenPostCount})</button>` : ''}</div>
+        </form>
+      </article>
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>Web experience</h2><p>These preferences are saved to your private Tefsen account and restored only for you.</p></div></div>
         <div class="settings25-row"><div class="settings25-row-copy"><b>Compact Community cards</b><p>Reduce vertical spacing in public Community discussions.</p></div>${settingsToggleMarkup('compactFeed',s.compactFeed,'Compact Community cards')}</div>
@@ -1440,25 +1855,41 @@ async function renderAdmin() {
   }
 }
 
+let postSearchFilters = { author: '', days: 0, polls: false };
+
 async function renderSearch(term = '') {
   const query=String(term||'').trim().slice(0,120);
   state.searchQuery=query;
   activeSearchMode=chooseSearchMode(query,activeSearchMode);
   const generation=++activeSearchGeneration;
+  const postMode = activeSearchMode === 'posts';
+  const filters = postSearchFilters;
+  const hasFilters = postMode && Boolean(filters.author || filters.days || filters.polls);
   const surface=(content='')=>`${demoBanner()}<section class="social-search"><div class="social-section-heading"><h1>Search</h1></div>
     <form class="social-search-form" data-global-search-form><input class="input" type="search" name="q" value="${escapeHTML(query)}" maxlength="120" placeholder="Search public posts and people…" aria-label="Search public posts and people" autocomplete="off"><button class="social-secondary" type="submit">Search</button></form>
     <div class="social-search-tabs" role="group" aria-label="Search category">
       <button type="button" data-search-mode="people" class="${activeSearchMode==='people'?'active':''}" aria-pressed="${activeSearchMode==='people'}">People</button>
       <button type="button" data-search-mode="posts" class="${activeSearchMode==='posts'?'active':''}" aria-pressed="${activeSearchMode==='posts'}">Posts</button>
-    </div>${content}</section>`;
+    </div>${postMode ? `<details class="social-feature-panel" ${hasFilters ? 'open' : ''}><summary>Post filters</summary><form class="form-grid" data-post-filters>
+      <label>Author <input class="input" name="author" maxlength="80" value="${escapeHTML(filters.author)}" placeholder="Name or @username"></label>
+      <label>Date <select class="select" name="days">${[[0,'Any time'],[7,'Last 7 days'],[30,'Last 30 days']].map(([value,label]) => `<option value="${value}" ${filters.days === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label><input type="checkbox" name="polls" ${filters.polls ? 'checked' : ''}> Polls only</label>
+      <button type="submit" class="social-secondary">Apply filters</button></form></details>` : ''}${content}</section>`;
   const searchHint = activeSearchMode === 'people' ? 'Find members by name or @username.' : 'Find public posts by keyword.';
-  renderShell(surface(query?'<p class="social-subtle" role="status">Searching…</p>':`<p class="social-subtle">${searchHint}</p>`),{right:false});
-  if(!query)return;
+  renderShell(surface(query || hasFilters ? '<p class="social-subtle" role="status">Searching…</p>' : `<p class="social-subtle">${searchHint}</p>`),{right:false});
+  if(!query && !hasFilters)return;
   try {
-    const loaded=await searchAll(state.mode,query.replace(/^@/,''));
+    const loaded=query ? await searchAll(state.mode,query.replace(/^@/,'')) : {};
     if(generation!==activeSearchGeneration || currentRoute()!=='search')return;
     const people=rankPeople(loaded.users||[],query).slice(0,50);
-    const posts=filterPosts(mergeSearchPublicPosts(state.posts,loaded.posts),query).slice(0,50);
+    const candidates = mergeSearchPublicPosts(state.posts, loaded.posts);
+    const cutoff = Date.now() - filters.days * 86_400_000;
+    const author = filters.author.toLowerCase().replace(/^@/, '');
+    const posts = (query ? filterPosts(candidates, query) : candidates).filter(post => {
+      const time = timestampToDate(post.createdAt)?.getTime() || post.createdAtMillis || 0;
+      return (!author || [post.authorName, post.authorUsername].some(value => String(value || '').toLowerCase().includes(author))) &&
+        (!filters.days || time >= cutoff) && (!filters.polls || Array.isArray(post.poll?.options));
+    }).slice(0,50);
     const result=activeSearchMode==='people'
       ? (people.length? `<div class="social-people">${people.map(p=>`<button class="social-person-row" data-route="profile/${encodeURIComponent(p.uid||p.id||'')}" type="button">${avatar(p,'sm')}<span><strong>${escapeHTML(p.fullName||p.displayName||'Tefsen member')}</strong><small>${escapeHTML(p.username?'@'+p.username:'Public profile')}</small></span>${icon('chevron-right',19)}</button>`).join('')}</div>` : '<div class="social-empty"><h2>No matching people in this search window</h2><p>Try a different name or username.</p></div>')
       : (posts.length? `<div class="social-feed-list">${posts.map(postCard).join('')}</div>` : '<div class="social-empty"><h2>No matching public posts</h2><p>Try a different keyword.</p></div>');
@@ -1480,7 +1911,11 @@ function renderRoute() {
     history.replaceState(history.state, '', '#/home');
     route = 'home';
   }
+  if (route !== 'topic') topicVisit = null;
   if (!state.user) {
+    if (route === 'topic') { guestFeed.leave(); void renderTopic(param); return; }
+    if (route === 'collection') { guestFeed.leave(); void renderSharedCollection(param, param2); return; }
+    if (route === 'profile' && param && param2 === 'replies') { guestFeed.leave(); void renderGuestProfileReplies(param); return; }
     if (!route || route === 'home' || route === 'post') {
       const validReply = param2 === undefined || validPublicEntryId(param2);
       guestFeed.show(route === 'post' ? (!extra.length && validReply ? param || '' : '') : null,
@@ -1501,11 +1936,15 @@ function renderRoute() {
   if (route !== 'profile') profileRenderVersion++;
   switch (route || 'home') {
     case 'home': renderHome(); break;
+    case 'topic': void renderTopic(param); break;
     case 'saved': renderSavedCommunity(); break;
+    case 'recent': void renderRecentlyViewed(); break;
+    case 'collection': void renderSharedCollection(param, param2); break;
+    case 'library': if (['scheduled','archive'].includes(param)) void renderPostLibrary(param); else go('library/archive'); break;
     case 'notifications': renderNotifications(); break;
     case 'messages': go('home'); break;
     case 'leaderboard': go('home'); break;
-    case 'profile': renderProfile(param || ''); break;
+    case 'profile': renderProfile(param || '', param2 || ''); break;
     case 'settings': {
       const allowedSettingsTabs = new Set(['overview','preferences','notifications','privacy','security']);
       if (param && allowedSettingsTabs.has(param)) settingsTab = param;
@@ -1521,12 +1960,51 @@ function renderRoute() {
 }
 
 
-function openComposer() {
+function readComposerOptions(form) {
+  const fields = ['topic', 'replyAudience', 'spoiler', 'seriesTitle', 'quotedPostId', 'scheduleTime'];
+  return { ...Object.fromEntries(fields.map(field => [field, form.elements.namedItem(field)?.value || ''])),
+    ama: Boolean(form.elements.namedItem('ama')?.checked) };
+}
+
+function composerDraftCopies(ownerId) { return feedPreference(ownerId, 'draftCopies', []); }
+
+function updateComposerDraftList(form, ownerId) {
+  const copies = composerDraftCopies(ownerId);
+  form.querySelector('[data-draft-summary]').textContent = copies.length ? `Drafts (${copies.length})` : 'Drafts';
+  form.querySelector('[data-draft-copies]').innerHTML = copies.length ? copies.map(({ id, copy }) =>
+    `<div class="social-thread-tools"><button type="button" class="social-secondary" data-load-draft-copy="${escapeHTML(id)}">${escapeHTML(copy.text.trim().slice(0, 100))}</button><button type="button" class="social-secondary" data-delete-draft-copy="${escapeHTML(id)}">Delete</button></div>`).join('') :
+    '<p>Use Save copy to keep a draft in this browser.</p>';
+}
+
+function saveComposerDraftCopy(ownerId, copy) {
+  if (!copy.text.trim()) return true;
+  const copies = composerDraftCopies(ownerId);
+  if (copies.some(saved => JSON.stringify(saved.copy) === JSON.stringify(copy))) return true;
+  if (copies.length >= 20) return false;
+  return saveFeedPreference(ownerId, 'draftCopies', [{ id: crypto.randomUUID(), copy }, ...copies]);
+}
+
+function startQuote(postId) {
+  const uid = state.user?.uid;
+  if (!uid || !validPublicEntryId(postId) || state.mode !== 'firebase') return;
+  const saved = { text:loadDraft(localStorage, uid), poll:storedPollDraft(localStorage, uid), options:feedPreference(uid, 'draftOptions', {}) };
+  if (saved.options.quotedPostId === postId) { openComposer(); return; }
+  if (!saveComposerDraftCopy(uid, saved)) { toast('Clear a saved copy before quoting this post.', 'error'); return; }
+  clearDraft(localStorage, uid);
+  storedPollDraft(localStorage, uid, null);
+  const options = { quotedPostId:postId };
+  saveFeedPreference(uid, 'draftOptions', options);
+  openComposer({ text:'', poll:null, options });
+}
+
+function openComposer(loadedCopy = null) {
   if(!state.user?.uid) return;
+  const uid = state.user.uid;
   const policy=getWebPostingPolicy(state.profile||{},{admin:adminCapability});
   const limits=postLimits({subscribed:policy.subscribed,admin:policy.admin});
-  const draft=loadDraft(localStorage,state.user.uid);
-  const pollDraft = state.mode === 'firebase' ? storedPollDraft(localStorage, state.user.uid) : null;
+  const draft = loadedCopy?.text ?? loadDraft(localStorage, uid);
+  const pollDraft = state.mode === 'firebase' ? loadedCopy ? loadedCopy.poll : storedPollDraft(localStorage, uid) : null;
+  const options = loadedCopy?.options || feedPreference(uid, 'draftOptions', {});
   modalRoot.innerHTML=`<div class="modal-backdrop social-compose-backdrop" data-modal-backdrop><section class="modal social-compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
     <form data-compose-form>
     <header class="modal-head"><button class="close-btn" type="button" data-close-modal aria-label="Back">${icon('arrow-left',22)}</button><h2 id="compose-title" tabindex="-1">New post</h2><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>Post</button></header>
@@ -1535,14 +2013,26 @@ function openComposer() {
     <div class="form-error" data-compose-error role="status"></div>
     <div class="signal-segment" role="group" aria-label="Post editor view"><button type="button" data-compose-tab="write" aria-pressed="true">Write</button><button type="button" data-compose-tab="preview" aria-pressed="false">Preview</button></div>
     <div class="social-compose-field"><label for="social-compose-text">Your post</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required placeholder="An idea, a lesson, or news worth sharing…">${escapeHTML(draft)}</textarea>
-    <div class="social-mention-results" data-mention-results aria-label="Suggested people"></div></div>
+    <div class="social-mention-results" data-mention-results aria-label="Suggested people"></div><small>Use **bold**, &gt; quote, or - list.</small></div>
+    <div class="form-grid" data-post-options>
+      <label>Topic <select class="select" name="topic"><option value="">No topic</option>${Object.entries(topics).map(([id,label]) => `<option value="${id}" ${options.topic === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>Who can reply <select class="select" name="replyAudience">${Object.entries(replyAudiences).map(([id,label]) => `<option value="${id}" ${options.replyAudience === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>Spoiler label <input class="input" name="spoiler" maxlength="60" value="${escapeHTML(options.spoiler)}" placeholder="Optional, e.g. Match result"></label>
+      <label>Series name <input class="input" name="seriesTitle" maxlength="60" value="${escapeHTML(options.seriesTitle)}" placeholder="Optional"></label>
+      <label><input type="checkbox" name="ama" ${options.ama ? 'checked' : ''}> Ask me anything</label>
+      ${state.mode === 'firebase' ? `<label>Schedule post <input class="input" type="datetime-local" name="scheduleTime" value="${escapeHTML(options.scheduleTime)}"><small>Use your local date and time.</small></label>` : ''}
+      <input type="hidden" name="quotedPostId" value="${escapeHTML(options.quotedPostId)}">
+      ${options.quotedPostId ? '<div data-quote-draft>Quoting a Tefsen post <button type="button" class="social-secondary" data-remove-quote>Remove quote</button></div>' : ''}
+    </div>
     ${state.mode === 'firebase' ? pollEditorMarkup(pollDraft) : ''}
     <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">Post preview</h3><div class="social-compose-author">${avatar(state.profile,'sm')}<b>${escapeHTML(state.profile?.fullName || 'Tefsen member')}</b></div><p data-compose-preview-text></p><ul data-compose-preview-poll hidden></ul><small data-compose-confirm-note hidden>Anyone can read your post, display name, and username. Flagged posts stay private during review.</small></section>
     <div class="social-compose-meta"><span data-compose-draft-status>${draft.trim() ? 'Draft saved on this device' : 'Character limit'}</span><span data-compose-count>${draft.trim().length}/${limits.maxChars}</span></div>
     <progress class="social-compose-progress" aria-label="Draft length" data-compose-progress value="${draft.trim().length}" max="${limits.maxChars}"></progress>
-    <div class="social-compose-draft" data-compose-draft-controls ${draft.trim() ? '' : 'hidden'}><button type="button" data-compose-clear>Clear draft</button></div>
-    <div class="social-compose-rule">${icon('info',20)}<div><strong>Before you post</strong><p>Keep it respectful. Posts with flagged words stay private during review. Add a source link when sharing news.</p></div></div>
+    <div class="social-compose-draft" data-compose-draft-controls ${draft.trim() ? '' : 'hidden'}><button type="button" data-compose-clear>Clear draft</button><button type="button" data-save-draft-copy>Save copy</button></div>
+    <details data-draft-library><summary data-draft-summary>Drafts</summary><div data-draft-copies></div></details>
+    <div class="social-compose-rule">${icon('info',20)}<div><strong>Before you post</strong><p>Only Tefsen links can be posted here. Posts flagged for review stay private.</p></div></div>
     </div></form></section></div>`;
+  updateComposerDraftList(modalRoot.querySelector('[data-compose-form]'), uid);
   modalRoot.querySelector('#compose-title')?.focus();
 }
 function openReportModal(postId) {
@@ -1566,8 +2056,14 @@ async function openPostMenu(postId) {
   if (!post) post = await getPost(state.mode, postId, { requireServer: true }).catch(() => null);
   if (!post || state.user?.uid !== userId) return;
   const ownPost = canDeletePost(post);
+  const hidden = feedPreference(userId, 'hidden', []).includes(postId);
+  const hide = userId && !ownsPost(post, userId) ? `<button type="button" class="btn btn-secondary" data-hide-post="${escapeHTML(postId)}" data-hidden="${hidden}">${hidden ? 'Show in feed' : 'Hide from feed'}</button>` : '';
   const share = post.visibility === 'followers' ? '' : `<button class="btn btn-secondary" data-share="${escapeHTML(postId)}">${icon('share',17)} Copy share link</button>`;
-  modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" style="max-width:420px"><header class="modal-head"><h2>Post options</h2><button class="close-btn" data-close-modal>${icon('close',19)}</button></header><div class="modal-body" style="display:grid;gap:10px">${share}${ownPost ? `<button class="btn btn-danger" data-delete-post="${escapeHTML(postId)}">Delete post</button>` : `<button class="btn btn-danger" data-report="${escapeHTML(postId)}">Report content</button>`}</div></section></div>`;
+  const quote = state.mode === 'firebase' && post.visibility === 'public' && post.guestPublic === true
+    ? `<button type="button" class="btn btn-secondary" data-quote-post="${escapeHTML(postId)}">Quote post</button>` : '';
+  const archive = state.mode === 'firebase' && ownsPost(post, userId)
+    ? `<button type="button" class="btn btn-secondary" data-archive-post="${escapeHTML(postId)}">Archive post</button>` : '';
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal" style="max-width:420px"><header class="modal-head"><h2>Post options</h2><button class="close-btn" data-close-modal>${icon('close',19)}</button></header><div class="modal-body" style="display:grid;gap:10px">${share}${quote}${archive}${hide}${ownPost ? `<button class="btn btn-danger" data-delete-post="${escapeHTML(postId)}">Delete post</button>` : `<button class="btn btn-danger" data-report="${escapeHTML(postId)}">Report content</button>`}</div></section></div>`;
 }
 
 function openDeletePostModal(postId) {
@@ -1653,6 +2149,73 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  const command = event.target.closest('[data-share-collection], [data-copy-collection], [data-set-collection], [data-following-lists], [data-list-member], [data-list-rename], [data-list-delete], [data-library-post], [data-library-retry], [data-archive-post], [data-quote-post], [data-remove-quote], [data-translate-post], [data-translate-reply], [data-retry-profile-replies]');
+  if (command) {
+    const data = command.dataset;
+    if ('shareCollection' in data) { if (activeSavedFolder) await openCollectionSharing(activeSavedFolder); }
+    else if (data.setCollection) await openCollectionSharing(data.setCollection, data.collectionEnabled === 'true');
+    else if (data.copyCollection) await copyText(data.copyCollection);
+    else if ('followingLists' in data) await openFollowingLists(data.followingLists || null);
+    else if (data.listMember && listsModal?.target) await loadFollowingLists('followingListMember', {
+      listId: data.listMember, targetUid: listsModal.target, enabled: data.listEnable === 'true'
+    });
+    else if (data.listRename && listsModal) {
+      listsModal.editing = listsModal.rows.find(row => row.id === data.listRename);
+      drawFollowingLists(); modalRoot.querySelector('[data-following-list-form] input')?.focus();
+    }
+    else if (data.listDelete) await loadFollowingLists('followingListDelete', { listId: data.listDelete });
+    else if (data.libraryRetry) await renderPostLibrary(data.libraryRetry);
+    else if (data.libraryPost && state.user) await withButton(command, async () => {
+      const viewer = state.user;
+      const kind = data.libraryKind;
+      const scheduled = kind === 'scheduled';
+      try {
+        await socialAction(viewer.uid, scheduled ? 'cancelScheduledPost' : 'archivePost', { postId:data.libraryPost, ...(scheduled ? {} : { enabled:false }) });
+        if (viewer === state.user && currentRoute() === 'library') await renderPostLibrary(kind);
+      } catch (error) { if (viewer === state.user) toast(humanError(error), 'error'); }
+    });
+    else if (data.archivePost && state.user) await withButton(command, async () => {
+      const viewer = state.user;
+      try {
+        await socialAction(viewer.uid, 'archivePost', { postId:data.archivePost, enabled:true });
+        if (viewer !== state.user) return;
+        setState({ posts:state.posts.filter(post => post.id !== data.archivePost) });
+        modalRoot.innerHTML = '';
+        toast('Post archived.');
+        if (currentRoute() === 'post') go('library/archive'); else renderRoute();
+      } catch (error) { if (viewer === state.user) toast(humanError(error), 'error'); }
+    });
+    else if (data.quotePost) startQuote(data.quotePost);
+    else if ('removeQuote' in data && command.form && state.user && !command.form.dataset.submitting) {
+      command.form.elements.namedItem('quotedPostId').value = '';
+      saveFeedPreference(state.user.uid, 'draftOptions', readComposerOptions(command.form));
+      command.closest('[data-quote-draft]')?.remove();
+    }
+    else if (data.translatePost) openTranslation(data.translatePost);
+    else if (data.translateReply) openTranslation(routeParts()[1], data.translateReply);
+    else if ('retryProfileReplies' in data) renderRoute();
+    return;
+  }
+  if (event.target.closest('[data-retry-topic-follow]') && topicVisit) { await renderTopic(topicVisit.id, false, true); return; }
+  const topicControl = event.target.closest('[data-follow-topic], [data-load-topic], [data-retry-topic]');
+  if (topicControl && topicVisit) {
+    const visit = topicVisit;
+    if (!topicControl.matches('[data-follow-topic]')) { await renderTopic(visit.id, Boolean(visit.page?.next)); return; }
+    if (!state.user || visit.following == null) return;
+    topicControl.disabled = true;
+    try {
+      const result = await socialAction(state.user.uid, 'topicFollow', { topic: visit.id, enabled: !visit.following });
+      visit.following = result.following;
+      if (state.user === visit.viewer) {
+        const ids = new Set(followedTopics || []);
+        if (result.following) ids.add(visit.id); else ids.delete(visit.id);
+        followedTopics = [...ids];
+      }
+      if (visit === topicVisit && currentRoute() === 'topic') await renderTopic(visit.id);
+    } catch (error) { toast(humanError(error), 'error'); }
+    finally { topicControl.disabled = false; }
+    return;
+  }
   const mention = event.target.closest('[data-select-mention]');
   if (mention) { insertMention(mention); return; }
   const tool = event.target.closest('[data-thread-action], [data-poll-vote]');
@@ -1675,6 +2238,8 @@ async function handleClick(event) {
   }
   const folder = event.target.closest('[data-folder-manage]');
   if (folder) { openSavedFolderDialog(folder.dataset.folderManage); return; }
+  const bookmarkNote = event.target.closest('[data-bookmark-note]');
+  if (bookmarkNote) { openBookmarkNote(bookmarkNote.dataset.bookmarkNote); return; }
   if (event.target.closest('[data-retry-folders]')) { await renderSavedCommunity(); return; }
   if (event.target.closest('[data-open-appearance]')) { openAppearance(); return; }
   const settingsTabEl = event.target.closest('[data-settings-tab]');
@@ -1791,6 +2356,34 @@ async function handleClick(event) {
     return;
   }
   if (event.target.closest('[data-action="compose"]')) { openComposer(); return; }
+  const draftAction = event.target.closest('[data-save-draft-copy], [data-load-draft-copy], [data-delete-draft-copy]');
+  if (draftAction?.form && state.user?.uid) {
+    const form = draftAction.form;
+    if (form.dataset.submitting) return;
+    const uid = state.user.uid;
+    const copies = composerDraftCopies(uid);
+    const active = { text: form.elements.namedItem('content').value, poll: readPollEditor(form), options: readComposerOptions(form) };
+    if (draftAction.dataset.deleteDraftCopy) {
+      if (!saveFeedPreference(uid, 'draftCopies', copies.filter(item => item.id !== draftAction.dataset.deleteDraftCopy))) {
+        toast('Couldn’t delete that draft.', 'error'); return;
+      }
+      updateComposerDraftList(form, uid);
+      form.querySelector('[data-draft-summary]').focus();
+    } else {
+      if (!saveComposerDraftCopy(uid, active)) { toast('Couldn’t save this draft. Your browser can keep up to 20 copies.', 'error'); return; }
+      const saved = copies.find(item => item.id === draftAction.dataset.loadDraftCopy)?.copy;
+      if (saved) {
+        saveDraft(localStorage, uid, saved.text);
+        storedPollDraft(localStorage, uid, saved.poll);
+        saveFeedPreference(uid, 'draftOptions', saved.options);
+        openComposer(saved);
+      } else {
+        updateComposerDraftList(form, uid);
+        toast('Draft copy saved.');
+      }
+    }
+    return;
+  }
   const composeTab = event.target.closest('[data-compose-tab]');
   if (composeTab) {
     if (composeTab.form.dataset.submitting || composeTab.getAttribute('aria-pressed') === 'true') return;
@@ -1798,11 +2391,22 @@ async function handleClick(event) {
     return;
   }
   if (event.target.closest('[data-compose-clear]')) {
+    const form = modalRoot.querySelector('[data-compose-form]');
+    if (!form || form.dataset.submitting) return;
     if (state.user?.uid) {
       clearDraft(localStorage,state.user.uid);
       storedPollDraft(localStorage, state.user.uid, null);
+      saveFeedPreference(state.user.uid, 'draftOptions', {});
     }
-    const form = modalRoot.querySelector('[data-compose-form]');
+    form.elements.namedItem('topic').value = '';
+    form.elements.namedItem('replyAudience').value = 'everyone';
+    form.elements.namedItem('spoiler').value = '';
+    form.elements.namedItem('seriesTitle').value = '';
+    form.elements.namedItem('ama').checked = false;
+    form.elements.namedItem('quotedPostId').value = '';
+    const schedule = form.elements.namedItem('scheduleTime');
+    if (schedule) schedule.value = '';
+    form.querySelector('[data-quote-draft]')?.remove();
     const toggle = form?.elements.namedItem('addPoll');
     if (toggle) {
       toggle.checked = false;
@@ -1842,6 +2446,31 @@ async function handleClick(event) {
   if (share) { await copyText(`${location.origin}${location.pathname}#/post/${share.dataset.share}`); modalRoot.innerHTML=''; return; }
   const postMenu = event.target.closest('[data-post-menu]');
   if (postMenu) { await openPostMenu(postMenu.dataset.postMenu); return; }
+  const hidePost = event.target.closest('[data-hide-post]');
+  if (hidePost) {
+    const owner = state.user?.uid;
+    const id = hidePost.dataset.hidePost;
+    const hidden = new Set(feedPreference(owner, 'hidden', []));
+    const restoring = hidden.delete(id);
+    if (!restoring) hidden.add(id);
+    if (!saveFeedPreference(owner, 'hidden', [...hidden])) { toast('Couldn’t save your feed preference.', 'error'); return; }
+    modalRoot.innerHTML = '';
+    if (currentRoute() === 'home') void renderHome();
+    toast(restoring ? 'Post restored to your feed.' : 'Post hidden from your feed.');
+    return;
+  }
+  if (event.target.closest('[data-restore-hidden]')) {
+    if (!saveFeedPreference(state.user?.uid, 'hidden', [])) { toast('Couldn’t restore hidden posts.', 'error'); return; }
+    renderSettings();
+    toast('Hidden posts restored.');
+    return;
+  }
+  if (event.target.closest('[data-clear-recent]')) {
+    if (!saveFeedPreference(state.user?.uid, 'recent', [])) { toast('Couldn’t clear your history.', 'error'); return; }
+    void renderRecentlyViewed();
+    return;
+  }
+  if (event.target.closest('[data-retry-recent]')) { void renderRecentlyViewed(); return; }
   const deletePostButton = event.target.closest('[data-delete-post]');
   if (deletePostButton) { openDeletePostModal(deletePostButton.dataset.deletePost); return; }
   const confirmDeletePost = event.target.closest('[data-confirm-delete-post]');
@@ -1886,6 +2515,7 @@ async function handleClick(event) {
     document.getElementById('profile-public-activity')?.scrollIntoView({ behavior:'smooth', block:'start' });
     return;
   }
+  if (event.target.closest('[data-jump-unread]')) { activeThreadTools?.jumpUnread(); return; }
   if (event.target.closest('[data-jump-replies]')) {
     const heading = document.getElementById('conversation-replies');
     heading?.focus();
@@ -1898,10 +2528,34 @@ async function handleClick(event) {
 
 async function handleSubmit(event) {
   const form = event.target;
+  if (form.matches('[data-translation-form]')) { event.preventDefault(); await handleTranslation(form); return; }
+  if (form.matches('[data-following-list-form]')) {
+    event.preventDefault();
+    if (listsModal) await loadFollowingLists('followingListSave', { name:new FormData(form).get('name'), listId:listsModal.editing?.id || null });
+    return;
+  }
+  if (form.matches('[data-feed-preferences]')) {
+    event.preventDefault();
+    const value = String(new FormData(form).get('words') || '');
+    const words = [...new Set(value.split(/[,\n]/).map(word => word.trim().slice(0, 80)).filter(Boolean))].slice(0, 50);
+    if (!saveFeedPreference(state.user?.uid, 'words', words)) { toast('Couldn’t save muted words.', 'error'); return; }
+    renderSettings();
+    toast('Muted words saved.');
+    return;
+  }
   if (form.matches('[data-folder-form]')) { event.preventDefault(); await handleSavedFolderForm(form); return; }
+  if (form.matches('[data-bookmark-form]')) { event.preventDefault(); await saveBookmarkNote(form); return; }
   if (form.matches('[data-auth-form]')) { event.preventDefault(); await handleAuthForm(form); return; }
   if (form.matches('[data-recovery-form]')) { event.preventDefault(); await handleForgot(form); return; }
   if (form.matches('[data-global-search-form]')) { event.preventDefault(); const term = new FormData(form).get('q')?.trim(); if (term) go(`search/${encodeURIComponent(term)}`); return; }
+  if (form.matches('[data-post-filters]')) {
+    event.preventDefault();
+    const values = new FormData(form);
+    const days = Number(values.get('days'));
+    postSearchFilters = { author: String(values.get('author') || '').trim().slice(0,80), days: [7,30].includes(days) ? days : 0, polls: values.has('polls') };
+    await renderSearch(state.searchQuery);
+    return;
+  }
   if (form.matches('[data-compose-form]')) { event.preventDefault(); await handleCompose(form); return; }
   if (form.matches('[data-comment-form]')) { event.preventDefault(); await handleComment(form); return; }
   if (form.matches('[data-settings-preferences-form]')) { event.preventDefault(); await handleSettingsPreferencesSave(form); return; }
@@ -1955,34 +2609,53 @@ async function handleCompose(form) {
   const validation=validateTextPost(new FormData(form).get('content'),limits);
   const pollEditor = readPollEditor(form);
   const poll = readPollDraft(form);
+  const optionSnapshot = readComposerOptions(form);
+  const options = {};
+  for (const field of ['topic', 'replyAudience', 'spoiler', 'seriesTitle', 'quotedPostId']) {
+    const value = optionSnapshot[field].trim();
+    if (value && (field !== 'replyAudience' || value !== 'everyone')) options[field] = value;
+  }
+  if (optionSnapshot.ama) options.ama = true;
+  if (optionSnapshot.scheduleTime) options.publishAtMillis = new Date(optionSnapshot.scheduleTime).getTime();
   errorEl.textContent='';
   if(!validation.valid){ errorEl.textContent=validation.message; return; }
+  if ([validation.content, options.spoiler || '', options.seriesTitle || '', ...(poll?.options || [])].some(hasOutsideLink)) {
+    errorEl.textContent = linkError; showComposePreview(form, 'write'); return;
+  }
   const pollError = validatePollDraft(poll);
   if (pollError) { errorEl.textContent = pollError; showComposePreview(form, 'write'); return; }
+  if (optionSnapshot.scheduleTime && (!Number.isFinite(options.publishAtMillis) || options.publishAtMillis < Date.now() + 60_000 || options.publishAtMillis > Date.now() + 30 * 86_400_000)) {
+    errorEl.textContent = 'Schedule posts between one minute and 30 days ahead.';
+    showComposePreview(form, 'write'); return;
+  }
   if (form.dataset.confirming !== 'true') {
     showComposePreview(form, 'confirm');
     return;
   }
   const { user, mode, profile } = state;
-  const variant = poll ? JSON.stringify(poll) : '';
+  const variant = Object.keys(options).length ? JSON.stringify({ poll, options }) : poll ? JSON.stringify(poll) : '';
   const postId = draftSubmissionId(localStorage, user.uid, validation.content, undefined, form.submissionAttempt, variant);
   form.submissionAttempt = { text: validation.content, id: postId, variant };
   form.dataset.submitting='true';
   await withButton(submit, async()=>{
     try {
       const post = mode === 'demo'
-        ? await createPost(mode, user, profile, { title: validation.content.slice(0, 100), content: validation.content }, { admin: adminCapability })
-        : await publishCommunityPost(user.uid, postId, validation.content, poll);
+        ? { ...await createPost(mode, user, profile, { title: validation.content.slice(0, 100), content: validation.content }, { admin: adminCapability }), ...options }
+        : await publishCommunityPost(user.uid, postId, validation.content, poll, options);
       const result = mode === 'demo' ? 'approved' : post?.moderationStatus;
-      if (!['approved', 'pending'].includes(result)) throw new Error('The post could not be published. Your draft is still available.');
+      if (!['approved', 'pending', 'scheduled'].includes(result)) throw new Error('The post could not be submitted. Your draft is still available.');
       finishDraftSubmission(localStorage, user.uid, postId);
+      if (JSON.stringify(feedPreference(user.uid, 'draftOptions', {})) === JSON.stringify(optionSnapshot) &&
+          !loadDraft(localStorage, user.uid)) saveFeedPreference(user.uid, 'draftOptions', {});
       if (pollEditor && JSON.stringify(storedPollDraft(localStorage, user.uid)) === JSON.stringify(pollEditor)) {
         storedPollDraft(localStorage, user.uid, null);
       }
       if (state.user?.uid !== user.uid) return;
       if (mode === 'demo') state.posts = [post, ...state.posts];
       if (form.isConnected) modalRoot.innerHTML = '';
-      toast(result === 'pending' ? 'Submitted for review. It stays private while under review.' : 'Post published.', 'success');
+      const messages = { pending:'Submitted for review. It stays private while under review.', approved:'Post published.', scheduled:'Post scheduled.' };
+      toast(messages[result], 'success');
+      if (result === 'scheduled') { go('library/scheduled'); return; }
       if (currentRoute() === 'home') renderRoute();
       else go('home');
     } catch(error) {
@@ -1999,20 +2672,23 @@ function showComposePreview(form, mode) {
   field.closest('.social-compose-field').hidden = showingPreview;
   const editor = form.querySelector('[data-poll-editor]');
   if (editor) editor.hidden = showingPreview;
+  form.querySelector('[data-post-options]').hidden = showingPreview;
+  form.querySelector('[data-draft-library]').hidden = showingPreview;
   form.querySelector('[data-compose-draft-controls]').hidden = showingPreview || !field.value.trim();
   form.querySelector('[data-compose-tab="write"]').setAttribute('aria-pressed', String(!showingPreview));
   form.querySelector('[data-compose-tab="preview"]').setAttribute('aria-pressed', String(showingPreview));
   const preview = form.querySelector('[data-compose-preview]');
   const heading = preview.querySelector('h3');
   preview.hidden = !showingPreview;
-  heading.textContent = confirming ? 'Publish to the public feed?' : 'Post preview';
-  preview.querySelector('[data-compose-preview-text]').textContent = field.value.trim() || 'Write something to see your post here.';
+  const schedule = form.elements.namedItem('scheduleTime')?.value;
+  heading.textContent = confirming ? (schedule ? 'Schedule this post?' : 'Publish to the public feed?') : 'Post preview';
+  preview.querySelector('[data-compose-preview-text]').innerHTML = formatCommunityText(field.value.trim() || 'Write something to see your post here.');
   const poll = readPollDraft(form);
   const pollPreview = preview.querySelector('[data-compose-preview-poll]');
   pollPreview.hidden = !poll;
   pollPreview.innerHTML = poll ? poll.options.map(option => `<li>${escapeHTML(option)}</li>`).join('') : '';
   preview.querySelector('[data-compose-confirm-note]').hidden = !confirming;
-  form.querySelector('button[type="submit"]').textContent = confirming ? 'Publish post' : 'Post';
+  form.querySelector('button[type="submit"]').textContent = confirming ? (schedule ? 'Schedule post' : 'Publish post') : 'Post';
   (showingPreview ? heading : field).focus();
 }
 function syncLikeButtons(postId, active, count, pending = false) {
@@ -2102,6 +2778,7 @@ async function handleComment(form) {
   const field = form.elements.namedItem('content');
   const text = field.value.trim();
   if (!user || !text) return;
+  if (hasOutsideLink(text)) { toast(linkError, 'error'); return; }
   if (text.length > 1000) { toast('Keep your reply to 1,000 characters.', 'error'); return; }
   const key = `${user.uid}:${postId}`;
   if (replyRequests.has(key)) return;
@@ -2298,6 +2975,13 @@ async function withButton(button, task) {
 
 function handleInput(event) {
   const field = event.target;
+  if (field.matches('[data-following-list-filter]')) {
+    selectedFollowingList = field.value;
+    void renderHome();
+    root.querySelector('[data-following-list-filter]')?.focus({ preventScroll:true });
+    return;
+  }
+  if (field.matches('[data-reply-sort]')) { activeThreadTools?.sort(field.value); return; }
   if (field.matches('[data-saved-folder]')) { activeSavedFolder = field.value || null; drawSavedLibraryResults(); return; }
   if (field.matches('[data-saved-sort]')) { savedOldestFirst = field.value === 'oldest'; drawSavedLibraryResults(); return; }
   if (field.matches('[data-post-folder]')) {
@@ -2417,6 +3101,9 @@ document.addEventListener('submit', handleSubmit);
 document.addEventListener('change', handleInput);
 document.addEventListener('change', handleAppearanceChange);
 document.addEventListener('input', event => {
+  if (event.target.closest('[data-post-options]') && event.target.form && state.user?.uid && !event.target.form.dataset.submitting) {
+    saveFeedPreference(state.user.uid, 'draftOptions', readComposerOptions(event.target.form));
+  }
   if (event.target.matches('[data-saved-search]')) {
     savedSearch = event.target.value;
     drawSavedLibraryResults();

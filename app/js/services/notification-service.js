@@ -34,6 +34,7 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
   const isReply=['answer','comment','reply'].some(value=>type.includes(value));
   const isLike=type.includes('like');
   const isMention=type === 'mention';
+  const isPoll=type === 'poll_closed';
 
   const title=clean(
     raw.title ||
@@ -52,7 +53,7 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
     title,
     message:rawText || (isReply ? 'Someone added a public reply.' : isLike ? 'Someone liked your public post.' : 'You have a new update.'),
     route:routeFromActivity(raw),
-    actionLabel:isReply?'Open post':'View update',
+    actionLabel:isPoll?'View poll results':isReply?'Open post':'View update',
     read:Boolean(raw.read||raw.isRead||readIds.has(`activity:${id}`)),
     accountInbox: raw.accountInbox === true,
     createdAt:raw.createdAt||raw.timestamp||raw.updatedAt||null,

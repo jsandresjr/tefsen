@@ -1,3 +1,5 @@
+import { ownOption, topics } from './community-options.mjs?v=87';
+
 export function validPublicEntryId(id) {
   return typeof id === 'string' && /^[\w-]{1,128}$/.test(id) && !/^__.*__$/.test(id);
 }
@@ -16,7 +18,12 @@ function decodeEntry(value) {
     id, createdAtMillis, body,
     authorName: typeof value.authorName === 'string' ? value.authorName : 'Tefsen member',
     authorUsername: typeof value.authorUsername === 'string' ? value.authorUsername : '',
-    title: typeof value.title === 'string' ? value.title : ''
+    title: typeof value.title === 'string' ? value.title : '',
+    ...(ownOption(topics, value.topic) ? { topic: value.topic } : {}),
+    ...(typeof value.spoiler === 'string' && value.spoiler ? { spoiler: value.spoiler.slice(0, 60) } : {}),
+    ...(value.ama === true ? { ama: true } : {}),
+    ...(value.hasQuote === true ? { hasQuote: true } : {}),
+    ...(typeof value.seriesTitle === 'string' && value.seriesTitle ? { seriesTitle:value.seriesTitle.slice(0, 60) } : {})
   };
 }
 
@@ -34,7 +41,8 @@ export function decodePublicFeedPage(value, postId = null, replyId = null) {
     entries,
     post,
     targetReply,
-    next: value.next == null ? null : { id: value.next.id, createdAtMillis: value.next.createdAtMillis }
+    next: value.next == null ? null : { id: value.next.id, createdAtMillis: value.next.createdAtMillis },
+    ...(value.context && typeof value.context === 'object' ? { context:value.context } : {})
   };
 }
 
@@ -45,5 +53,6 @@ export function mergePublicFeedPage(previous, next) {
     knownIds.add(entry.id);
     return true;
   });
-  return { ...next, entries };
+  const context = next.context || previous?.context;
+  return { ...next, entries, ...(context ? { context } : {}) };
 }
