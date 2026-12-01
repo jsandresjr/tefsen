@@ -1274,11 +1274,25 @@ function emptyState(ic, title, text) {
 
 function leavePostDetail() {
   postDetailVersion++;
+  modalRoot.querySelector('[data-thread-reading]')?.close();
   clearTimeout(pollDeadlineTimer);
   activeThreadTools = null;
   followerThread = null;
   stopPostAvailability?.(); stopPostAvailability = null;
   stopComments?.(); stopComments = null;
+}
+
+function openThreadReadingDialog(title, content) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'thread-reading-dialog';
+  dialog.dataset.threadReading = '';
+  dialog.setAttribute('aria-labelledby', 'thread-reading-title');
+  dialog.innerHTML = `<header class="thread-reading-header"><h2 id="thread-reading-title">${uiMarkup(title)}</h2>
+    <form method="dialog"><button type="submit" class="social-secondary">${uiMarkup('Close')}</button></form></header>${content}`;
+  dialog.addEventListener('close', () => dialog.remove(), { once:true });
+  modalRoot.append(dialog);
+  dialog.showModal();
+  return dialog;
 }
 
 async function renderPostDetail(postId, focusReplyId = '') {
@@ -1349,6 +1363,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
     replyTime(reply) > readThrough && reply.authorId !== userId && (!earliest || replyTime(reply) < replyTime(earliest)) ? reply : earliest, null);
   const tools = { thread: null, pinned: null, busy: false, error: '', likes: null, replySort: 'oldest', context: null };
   let highlighted = false;
+  let updateReplyFinder;
   let redrawQueued = false;
   function queueMetadataDraw() {
     if (redrawQueued) return;
@@ -1373,11 +1388,12 @@ async function renderPostDetail(postId, focusReplyId = '') {
     const remaining = poll?.closesAtMillis - now;
     if (!poll?.closed && remaining > 0) pollDeadlineTimer = setTimeout(renderPoll, remaining);
   }
-  function focusReply(id) {
+  function focusReply(id, animate = false) {
     const row = document.getElementById(`reply-${id}`);
     if (!row) return false;
     row.focus({ preventScroll: true });
-    row.scrollIntoView({ block: 'center' });
+    const reducedMotion = currentUserSettings.reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    row.scrollIntoView({ block:'center', behavior:animate && !reducedMotion ? 'smooth' : 'instant' });
     return true;
   }
   async function loadTools() {
@@ -1444,16 +1460,19 @@ async function renderPostDetail(postId, focusReplyId = '') {
       ${link && !post.spoiler && link.postId !== quote?.postId ? communityLinkCard(link, uiText("Tefsen link · {0}", link.authorName)) : ''}
       ${seriesNavigationMarkup(tools.context)}${otherPosts.length ? `<details><summary>${uiMarkup("More from this series")}</summary>${otherPosts.map(row => communityLinkCard(row)).join('')}</details>` : ''}
       <div data-thread-poll></div>
-      ${state.mode === 'firebase' && (tools.thread || tools.error || (guestVisible && !post.spoiler)) ? `
       <details class="social-options" data-conversation-options ${openThreadOptions ? 'open' : ''}><summary>${uiMarkup("Conversation options")}</summary>
-      ${guestVisible && !post.spoiler ? `<button type="button" class="social-secondary" data-translate-post="${escapeHTML(postId)}">${uiMarkup("Translate post")}</button>` : ''}
+      <div class="social-thread-tools">
+        ${post.spoiler ? '' : `<button type="button" class="social-secondary" data-reading-view>${uiMarkup('Reading view')}</button>`}
+        <button type="button" class="social-secondary" data-find-replies>${uiMarkup('Find replies')}</button>
+        ${guestVisible && !post.spoiler && state.mode === 'firebase' ? `<button type="button" class="social-secondary" data-translate-post="${escapeHTML(postId)}">${uiMarkup("Translate post")}</button>` : ''}
+      </div>
       ${tools.thread ? `<div class="social-thread-tools">
         <button class="social-secondary" type="button" data-thread-action="mute">${tools.thread.muted ? uiMarkup("Unmute conversation") : uiMarkup("Mute conversation")}</button>
         <button class="social-secondary" type="button" data-thread-action="follow-thread">${tools.thread.following ? uiMarkup("Unfollow conversation") : uiMarkup("Follow conversation")}</button>
         ${own && tools.pinned !== null ? `<button class="social-secondary" type="button" data-thread-action="pin">${tools.pinned ? uiMarkup("Unpin from profile") : uiMarkup("Pin to profile")}</button>` : ''}</div>` : ''}
       ${own && tools.thread ? `<div class="social-thread-tools" role="group" aria-label="${uiMarkup("Who can reply")}">${Object.entries(replyAudiences).map(([id,label]) => `<button type="button" class="social-secondary" data-thread-action="reply-audience" data-audience="${id}" aria-pressed="${audience === id}">${uiMarkup(label)}</button>`).join('')}</div>` : ''}
       ${tools.error ? `<p role="status">${escapeHTML(tools.error)}</p>${!tools.thread ? `<button type="button" class="social-secondary" data-thread-action="retry">Retry conversation tools</button>` : ''}` : ''}
-      </details>` : ''}
+      </details>
       <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? uiMarkup("Public replies") : uiMarkup("Replies")}</h2><span class="social-reply-count" aria-label="${uiMarkup("{0} replies", currentComments.length)}">${currentComments.length}</span></div>
       ${firstUnread() ? `<button type="button" class="social-secondary" data-jump-unread>${uiMarkup("Jump to unread replies")}</button>` : ''}
       ${replies.length > 1 ? `<label>${uiMarkup("Sort replies")} <select class="select" data-reply-sort>${Object.entries(replyOrders).map(([value,label]) => `<option value="${value}" ${value === tools.replySort ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>` : ''}
@@ -1483,6 +1502,60 @@ async function renderPostDetail(postId, focusReplyId = '') {
   let replyIndex = new Map();
   activeThreadTools = {
     focusReply,
+    readPost() {
+      if (!isCurrent() || post.spoiler || modalRoot.querySelector('[data-thread-reading][open]')) return;
+      const panel = openThreadReadingDialog('Reading view', `<div class="thread-reading-settings">
+        <button type="button" class="social-secondary" aria-pressed="false" data-reading-text-size>${uiMarkup('Larger text')}</button>
+      </div><article class="thread-reading-body">
+        <strong class="thread-reading-author">${escapeHTML(post.authorName || uiText('Tefsen member'))}</strong>
+        ${heading ? `<h3>${escapeHTML(heading)}</h3>` : ''}${postBodyMarkup(body || title)}
+      </article>`);
+      panel.querySelector('[data-reading-text-size]').addEventListener('click', event => {
+        const enlarged = panel.classList.toggle('thread-reading-large');
+        event.currentTarget.setAttribute('aria-pressed', String(enlarged));
+      });
+    },
+    findReplies() {
+      if (!isCurrent() || modalRoot.querySelector('[data-thread-reading][open]')) return;
+      const panel = openThreadReadingDialog('Find replies', `<label class="thread-reply-search">
+        <span>${uiMarkup('Search loaded replies')}</span><input type="search" class="input" maxlength="100" autofocus>
+      </label><p class="thread-search-status" role="status"></p><div class="thread-search-matches"></div>`);
+      const input = panel.querySelector('input');
+      const status = panel.querySelector('[role="status"]');
+      const results = panel.querySelector('.thread-search-matches');
+      const searchable = reply => reply.hidden !== true && (reply.visibilityStatus == null || reply.visibilityStatus === 'VISIBLE');
+      updateReplyFinder = () => {
+        if (!panel.open) return;
+        const term = input.value.trim().toLowerCase();
+        const activeId = results.contains(document.activeElement) && document.activeElement.dataset.readingReply;
+        let count = 0;
+        results.innerHTML = term ? currentComments.filter(searchable).map(reply => {
+          const text = String(reply.content || '');
+          const index = text.toLowerCase().indexOf(term);
+          if (index < 0) return '';
+          count++;
+          const start = Math.max(0, index - 35);
+          const end = Math.min(text.length, index + term.length + 65);
+          const snippet = (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+          return `<button type="button" class="thread-search-result" data-reading-reply="${escapeHTML(reply.id)}">
+            <strong>${escapeHTML(reply.authorName || uiText('Tefsen member'))}</strong><span>${escapeHTML(snippet)}</span>
+          </button>`;
+        }).join('') : '';
+        if (activeId) {
+          const active = Array.from(results.querySelectorAll('[data-reading-reply]')).find(row => row.dataset.readingReply === activeId);
+          (active || input).focus({preventScroll:true});
+        }
+        status.textContent = term ? uiText(count === 0 ? 'No matching replies.' : count === 1 ? '1 matching reply' : '{0} matching replies', count) : '';
+      };
+      input.addEventListener('input', updateReplyFinder);
+      panel.addEventListener('close', () => { updateReplyFinder = null; }, { once:true });
+      results.addEventListener('click', event => {
+        const id = event.target.closest('[data-reading-reply]')?.dataset.readingReply;
+        if (!isCurrent() || !id || !currentComments.some(row => row.id === id && searchable(row))) return;
+        panel.close();
+        focusReply(id, true);
+      });
+    },
     jumpUnread() {
       const reply = firstUnread();
       if (!reply || !isCurrent()) return;
@@ -1570,6 +1643,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
     }
     replyIndex = new Map(comments.map(reply => [reply.id, reply]));
     draw();
+    updateReplyFinder?.();
   }, error => {
     if (!isCurrent()) return;
     if (followersOnly && error.code === 'permission-denied') unavailable();
@@ -2452,6 +2526,8 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  if (event.target.closest('[data-reading-view]')) { activeThreadTools?.readPost(); return; }
+  if (event.target.closest('[data-find-replies]')) { activeThreadTools?.findReplies(); return; }
   const activity = event.target.closest('[data-admin-activity-refresh], [data-admin-activity-more]');
   if (activity && adminActivityVisit) {
     await renderAdminActivity(adminActivityVisit.filter, { append:activity.hasAttribute('data-admin-activity-more'), refresh:true });
