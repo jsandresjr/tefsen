@@ -529,6 +529,17 @@ export function watchOwnProfilePhoto(mode, user, onChange) {
   }, () => {});
 }
 
+export function watchTopicPreferences(userId, onChange, onError) {
+  return onSnapshot(doc(db, C.users, userId, 'communityPreferences', 'topics'), { includeMetadataChanges:true }, snapshot => {
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    const data = snapshot.data() || {};
+    onChange({
+      muted: Array.isArray(data.mutedTopics) ? data.mutedTopics : [],
+      weeklyRoundup: Number.isSafeInteger(data.nextRoundupAtMillis)
+    });
+  }, onError);
+}
+
 export function subscribePosts(mode, callback, errorCallback = console.error) {
   if (mode === 'demo') {
     const rows = demoPosts

@@ -10,26 +10,26 @@ import {
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
-  getProfile, watchOwnProfilePhoto, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
+  getProfile, watchOwnProfilePhoto, watchTopicPreferences, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
   subscribeComments, addComment, getNotifications, getNotificationReadIds, getSyncedNotificationReadIds, markNotificationRead, markNotificationsRead,
   getUserSettings, saveUserSettings,
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=87';
+} from './services/data-service.js?v=90';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
-import { buildNotificationCenterModel } from './services/notification-service.js?v=88';
+import { buildNotificationCenterModel } from './services/notification-service.js?v=90';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
 import { buildPrivacyRequestMailto } from './services/privacy-request-service.js';
 import {
   APPEARANCE_OPTIONS, appearanceLabel, defaultUserSettings, isDevicePalette,
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
-} from './services/settings-service.js?v=82';
-import { createPublicFeedView, feedIntroMarkup } from './public-feed-view.js?v=88';
+} from './services/settings-service.js?v=90';
+import { createPublicFeedView, feedIntroMarkup, seriesNavigationMarkup } from './public-feed-view.js?v=89';
 import { brandMark, signalArtwork } from './signal-design.js';
 import { validPublicEntryId, mergePublicFeedPage } from './services/public-feed-model.mjs?v=88';
-import { readPublicFeed } from './services/public-feed-service.js?v=88';
+import { readPublicFeed } from './services/public-feed-service.js?v=90';
 import { topics, replyAudiences, ownOption, hasOutsideLink, formatCommunityText } from './services/community-options.mjs?v=87';
 import { REPORT_REASONS, buildModerationQueue } from './services/moderation-model.js';
 import { submitPostReport, getAdminCapability, listAdminReports, reviewReport } from './services/moderation-service.js?v=82';
@@ -175,6 +175,7 @@ modalAccessibilityObserver.observe(modalRoot,{ childList:true });
 let stopAuth = null;
 let stopPosts = null;
 let stopOwnPhoto = null;
+let stopTopicPreferences = null;
 let stopFollowing = null;
 let followingFeed = null;
 let followingFailed = false;
@@ -251,9 +252,73 @@ function currentRoute() { return routeParts()[0] || 'home'; }
 const topicLink = topic => ownOption(topics, topic) ? `<a class="social-secondary" href="#/topic/${topic}">${topics[topic]}</a>` : '';
 const topicsMenu = () => `<details class="social-feature-panel"><summary>Topics</summary><div class="social-thread-tools">${Object.keys(topics).map(topicLink).join('')}</div></details>`;
 let followedTopics = null;
+let topicPreferences = null;
+let topicPreferencesFailed = false;
+let topicPreferenceUpdate = null;
 let privateFollowingLists = null;
 let selectedFollowingList = '';
 const linkError = 'Only Tefsen links can be posted here.';
+
+function topicMuteButton(id, settings = false) {
+  const muted = topicPreferences?.muted.includes(id);
+  const label = muted ? 'Unmute' : 'Mute';
+  return `<button type="button" class="social-secondary" data-mute-topic="${id}" aria-label="${label} ${topics[id]}"
+    ${!topicPreferences || topicPreferencesFailed || topicPreferenceUpdate ? 'disabled' : ''}>${settings ? label : label + ' topic'}</button>`;
+}
+
+function topicPreferencesMarkup(section) {
+  const retry = topicPreferencesFailed ? '<p role="status">Couldn’t load topic preferences.</p><button type="button" class="social-secondary" data-retry-topic-preferences>Retry</button>' : '';
+  if (section === 'muted') return retry || (!topicPreferences ? '<p role="status">Loading topics…</p>' :
+    `<div class="social-thread-tools">${Object.entries(topics).map(([id, label]) => `<span>${label} ${topicMuteButton(id, true)}</span>`).join('')}</div>`);
+  return retry + `<label><input type="checkbox" data-weekly-roundup ${topicPreferences?.weeklyRoundup ? 'checked' : ''}
+    ${!topicPreferences || topicPreferencesFailed || topicPreferenceUpdate ? 'disabled' : ''}> Weekly topic roundup</label>`;
+}
+
+function refreshTopicPreferenceControls() {
+  root.querySelectorAll('[data-topic-preference-section]').forEach(region => {
+    region.innerHTML = topicPreferencesMarkup(region.dataset.topicPreferenceSection);
+  });
+  const region = root.querySelector('[data-topic-mute-control]');
+  if (region) {
+    region.innerHTML = topicMuteButton(region.dataset.topicMuteControl) +
+      (topicPreferencesFailed ? '<button type="button" class="social-secondary" data-retry-topic-preferences>Retry topic preferences</button>' : '');
+  }
+}
+
+function observeTopicPreferences(viewer) {
+  stopTopicPreferences?.();
+  topicPreferencesFailed = false;
+  refreshTopicPreferenceControls();
+  stopTopicPreferences = watchTopicPreferences(viewer.uid, next => {
+    if (state.user !== viewer) return;
+    topicPreferences = next;
+    topicPreferencesFailed = false;
+    if (currentRoute() === 'home') void renderHome();
+    else refreshTopicPreferenceControls();
+  }, () => {
+    if (state.user !== viewer) return;
+    topicPreferencesFailed = true;
+    refreshTopicPreferenceControls();
+  });
+}
+
+async function saveTopicPreference(action, fields) {
+  const viewer = state.user;
+  if (!viewer || !topicPreferences || topicPreferenceUpdate) return;
+  const update = {};
+  topicPreferenceUpdate = update;
+  refreshTopicPreferenceControls();
+  try {
+    await socialAction(viewer.uid, action, fields);
+  } catch (error) {
+    if (state.user === viewer) toast(humanError(error), 'error');
+  } finally {
+    if (topicPreferenceUpdate === update) {
+      topicPreferenceUpdate = null;
+      refreshTopicPreferenceControls();
+    }
+  }
+}
 
 function postBodyMarkup(body, spoiler) {
   const text = formatCommunityText(body);
@@ -264,19 +329,27 @@ let topicVisit;
 async function renderTopic(topic, next = false, retryFollowing = false) {
   if (!ownOption(topics, topic)) { go('home'); return; }
   const viewer = state.user;
-  if (topicVisit?.id !== topic || topicVisit?.viewer !== viewer) topicVisit = { id: topic, viewer };
+  const unanswered = routeParts()[2] === 'unanswered';
+  if (topicVisit?.id !== topic || topicVisit?.viewer !== viewer || topicVisit?.unanswered !== unanswered) {
+    topicVisit = { id: topic, viewer, unanswered };
+  }
   const visit = topicVisit;
-  const current = () => visit === topicVisit && viewer === state.user && currentRoute() === 'topic';
+  const current = () => visit === topicVisit && viewer === state.user && routeParts()[0] === 'topic' &&
+    routeParts()[1] === topic && (routeParts()[2] === 'unanswered') === unanswered;
   const render = () => {
     const entries = visit.page?.entries || [];
     const content = `<div class="social-section-heading"><h1>${topics[topic]}</h1></div>${topicsMenu()}
+      <nav class="signal-segment" aria-label="Topic posts"><a href="#/topic/${topic}" ${!unanswered ? 'aria-current="page"' : ''}>Latest</a>
+        <a href="#/topic/${topic}/unanswered" ${unanswered ? 'aria-current="page"' : ''}>Unanswered</a></nav>
       ${viewer ? `<button type="button" class="social-secondary" data-follow-topic="${topic}" ${visit.following == null ? 'disabled' : ''}>${visit.following ? 'Unfollow topic' : 'Follow topic'}</button>` : ''}
+      ${viewer && state.mode === 'firebase' ? `<span data-topic-mute-control="${topic}">${topicMuteButton(topic)}</span>` : ''}
       ${visit.followError && !visit.busy ? '<p role="status">Couldn’t check whether you follow this topic.</p><button type="button" class="social-secondary" data-retry-topic-follow>Retry follow status</button>' : ''}
       <div class="social-feed-list">${entries.map(post => `<article class="panel"><div class="post-body"><strong>${escapeHTML(post.authorName)}</strong>${postBodyMarkup(post.body, post.spoiler)}<a href="#/post/${post.id}">Open conversation</a></div></article>`).join('')}</div>
-      ${visit.error ? '<p role="status">Couldn’t load this topic.</p><button class="social-secondary" data-retry-topic>Retry</button>' : visit.busy ? '<p role="status">Loading posts…</p>' : !entries.length ? '<p>No posts in this topic yet.</p>' : ''}
+      ${visit.error ? '<p role="status">Couldn’t load this topic.</p><button class="social-secondary" data-retry-topic>Retry</button>' : visit.busy ? '<p role="status">Loading posts…</p>' : !entries.length && !visit.page?.next ? `<p>${unanswered ? 'No unanswered posts in this topic.' : 'No posts in this topic yet.'}</p>` : ''}
       ${visit.page?.next && !visit.busy && !visit.error ? '<button class="social-secondary" data-load-topic>Load more</button>' : ''}`;
     if (viewer) renderShell(content, {right:false});
     else root.innerHTML = `<div class="public-feed"><main id="app-main" class="public-feed-main"><a href="#/home">Back to feed</a>${content}</main></div>`;
+    if (viewer && topicPreferencesFailed) refreshTopicPreferenceControls();
   };
   if (visit.busy || (visit.page && !next && !visit.error && !retryFollowing)) { render(); return; }
   visit.busy = true;
@@ -284,7 +357,7 @@ async function renderTopic(topic, next = false, retryFollowing = false) {
   render();
   try {
     const [page, followed] = await Promise.all([
-      retryFollowing && visit.page ? null : readPublicFeed(null, next ? visit.page?.next : null, null, topic),
+      retryFollowing && visit.page ? null : readPublicFeed(null, next ? visit.page?.next : null, null, topic, unanswered),
       viewer && visit.following == null ? socialAction(viewer.uid, 'topicList').then(result => {
         visit.followError = false;
         return result;
@@ -352,6 +425,10 @@ async function handleAuthChange(user) {
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
   stopOwnPhoto?.();stopOwnPhoto=null;
+  stopTopicPreferences?.();stopTopicPreferences=null;
+  topicPreferences = null;
+  topicPreferencesFailed = false;
+  topicPreferenceUpdate = null;
   stopFollowing?.();stopFollowing=null;
   followingFeed=null;
   followingFailed=false;
@@ -410,6 +487,7 @@ async function handleAuthChange(user) {
       history.replaceState(null, '', authReturnPath());
     }
     renderRoute();
+    if (state.mode === 'firebase') observeTopicPreferences(user);
     stopPosts = subscribePosts(state.mode, posts => {
       if(state.user?.uid!==userId)return;
       feedHasLoaded=true;
@@ -738,13 +816,61 @@ async function renderPostLibrary(kind) {
     const rows = posts.map(row => {
       const label = !scheduled ? 'Restore post' : row.state === 'failed' ? 'Remove failed post' : 'Cancel scheduled post';
       const date = scheduled ? new Date(row.publishAtMillis).toLocaleString() : '';
+      const edit = scheduled && row.state === 'queued' && row.revision
+        ? `<button type="button" class="social-secondary" data-edit-scheduled-post="${escapeHTML(row.postId)}"
+          data-revision="${escapeHTML(row.revision)}" data-publish-at="${escapeHTML(row.publishAtMillis)}"
+          data-post-text="${escapeHTML(row.text)}">Edit scheduled post</button>` : '';
       return `<article class="panel"><div class="post-body"><p>${escapeHTML(row.text)}</p>${date ? `<small>${escapeHTML(date)}</small>` : ''}${row.error ? `<p class="form-error">${escapeHTML(row.error)}</p>` : ''}
-        <button type="button" class="social-secondary" data-library-post="${escapeHTML(row.postId)}" data-library-kind="${kind}">${label}</button></div></article>`;
+        <div class="social-thread-tools">${edit}<button type="button" class="social-secondary" data-library-post="${escapeHTML(row.postId)}" data-library-kind="${kind}">${label}</button></div></div></article>`;
     });
     renderShell(heading + (rows.length ? `<div class="social-feed-list">${rows.join('')}</div>` : '<p>No posts here yet.</p>'), {right:false});
   } catch (error) {
     if (current()) renderShell(heading + `<p role="alert">${escapeHTML(humanError(error))}</p><button class="social-secondary" type="button" data-library-retry="${kind}">Retry</button>`, {right:false});
   }
+}
+
+function openScheduledEditor(button) {
+  const { editScheduledPost: postId, revision, publishAt, postText } = button.dataset;
+  const date = new Date(Number(publishAt));
+  if (!validPublicEntryId(postId) || !Number.isFinite(date.getTime())) return;
+  const localTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  const policy = getWebPostingPolicy(state.profile || {}, { admin:adminCapability });
+  const { maxChars } = postLimits({ subscribed:policy.subscribed, admin:policy.admin });
+  modalRoot.innerHTML = communityDialog('Edit scheduled post', `<form class="form-grid" data-schedule-editor="${escapeHTML(postId)}" data-revision="${escapeHTML(revision)}" data-publish-at="${date.getTime()}">
+    <label>Post text <textarea class="textarea" name="content" maxlength="${maxChars}" required>${escapeHTML(postText)}</textarea></label>
+    <label>Publish time <input class="input" type="datetime-local" name="publishAt" value="${localTime}" required></label>
+    <p class="form-error" role="status" data-schedule-error></p>
+    <button type="submit" class="btn btn-primary">Save changes</button></form>`);
+}
+
+async function saveScheduledEditor(form) {
+  const viewer = state.user;
+  const submit = form.querySelector('button[type="submit"]');
+  if (!viewer || submit.disabled) return;
+  const fields = new FormData(form);
+  const body = fields.get('content').trim();
+  const dateField = form.elements.namedItem('publishAt');
+  const publishAtMillis = dateField.value === dateField.defaultValue
+    ? Number(form.dataset.publishAt) : new Date(dateField.value).getTime();
+  const status = form.querySelector('[data-schedule-error]');
+  status.textContent = '';
+  const issue = !body || !Number.isFinite(publishAtMillis) ? 'Enter post text and a publish time.'
+    : hasOutsideLink(body) ? linkError : '';
+  if (issue) { status.textContent = issue; return; }
+  await withButton(submit, async () => {
+    try {
+      const result = await socialAction(viewer.uid, 'editScheduledPost', {
+        postId:form.dataset.scheduleEditor, revision:form.dataset.revision, body, publishAtMillis
+      });
+      if (result?.saved !== true) throw new Error('The schedule could not be saved.');
+      if (state.user !== viewer) return;
+      if (form.isConnected) modalRoot.innerHTML = '';
+      if (currentRoute() === 'library' && routeParts()[1] === 'scheduled') await renderPostLibrary('scheduled');
+      toast('Scheduled post updated.', 'success');
+    } catch (error) {
+      if (form.isConnected && state.user === viewer) status.textContent = humanError(error);
+    }
+  });
 }
 
 let sharedCollectionVisit = 0;
@@ -938,7 +1064,9 @@ async function renderHome() {
     (timestampToDate(a.createdAt)?.getTime() || a.createdAtMillis || 0)) : publicPosts;
   const hiddenPosts = new Set(feedPreference(state.user?.uid, 'hidden', []));
   const mutedWords = feedPreference(state.user?.uid, 'words', []).map(word => word.toLowerCase());
-  const posts = feed.filter(post => (!following || !members || members.has(post.firebaseUid || post.authorId)) && !hiddenPosts.has(post.id) && !mutedWords.some(word =>
+  const mutedTopics = new Set(topicPreferences?.muted);
+  const visibleFollowedTopics = (followedTopics || []).filter(topic => !mutedTopics.has(topic));
+  const posts = feed.filter(post => (!following || !members || members.has(post.firebaseUid || post.authorId)) && !hiddenPosts.has(post.id) && !mutedTopics.has(post.topic) && !mutedWords.some(word =>
     String(post.title || '').toLowerCase().includes(word) || String(post.content || '').toLowerCase().includes(word)));
   let cards;
   if (following && followingFailed) {
@@ -959,7 +1087,7 @@ async function renderHome() {
     </div>
     ${following && state.mode === 'firebase' ? `<div class="social-thread-tools">${privateFollowingLists?.length ? `<label>Show <select class="select" data-following-list-filter><option value="">All following</option>${privateFollowingLists.map(list => `<option value="${escapeHTML(list.id)}" ${list.id === selectedFollowingList ? 'selected' : ''}>${escapeHTML(list.name)}</option>`).join('')}</select></label>` : ''}<button type="button" class="social-secondary" data-following-lists>Manage lists</button></div>` : ''}
     ${following ? '' : feedIntroMarkup(true) + topicsMenu()}
-    ${followedTopics?.length ? `<div class="social-thread-tools" aria-label="Followed topics">${followedTopics.map(topicLink).join('')}</div>` : ''}
+    ${visibleFollowedTopics.length ? `<div class="social-thread-tools" aria-label="Followed topics">${visibleFollowedTopics.map(topicLink).join('')}</div>` : ''}
     ${following && followingFeed?.partial ? '<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>' : ''}
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
@@ -1250,7 +1378,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
       </article></div>
       ${quote ? communityLinkCard(quote, `Quoted post · ${quote.authorName}`) : tools.context && post.quotedPostId ? '<p>Quoted post unavailable.</p>' : ''}
       ${link && !post.spoiler && link.postId !== quote?.postId ? communityLinkCard(link, `Tefsen link · ${link.authorName}`) : ''}
-      ${otherPosts.length ? `<details><summary>More from this series</summary>${otherPosts.map(row => communityLinkCard(row)).join('')}</details>` : ''}
+      ${seriesNavigationMarkup(tools.context)}${otherPosts.length ? `<details><summary>More from this series</summary>${otherPosts.map(row => communityLinkCard(row)).join('')}</details>` : ''}
       ${guestVisible && !post.spoiler && state.mode === 'firebase' ? `<button type="button" class="social-secondary" data-translate-post="${escapeHTML(postId)}">Translate post</button>` : ''}
       <div data-thread-poll></div>
       ${tools.thread ? `<div class="social-thread-tools">
@@ -1455,6 +1583,23 @@ function renderInbox(activity) {
         ${unreadAlertsOnly && activity.length ? '<button class="social-secondary" type="button" data-inbox-filter="all">See all notifications</button>' : '<p>Replies and activity from your community will appear here.</p>'}</div>`}
     </section>`;
     renderShell(content,{right:false});
+}
+
+async function renderWeeklyRoundup(notificationId) {
+  const viewer = state.user;
+  const heading = '<div class="social-section-heading"><h1>Weekly topic roundup</h1><a class="social-secondary" href="#/notifications">Back to Alerts</a></div>';
+  const show = content => renderShell(heading + content, {right:false});
+  show('<p role="status">Loading discussions…</p>');
+  const current = () => viewer === state.user && currentRoute() === 'roundup' && routeParts()[1] === notificationId;
+  try {
+    const { posts } = await socialAction(viewer.uid, 'weeklyRoundupRead', { notificationId });
+    if (!current()) return;
+    show(posts.length ? `<div class="social-feed-list">${posts.map(row => communityLinkCard(row,
+      ownOption(topics,row.topic) ? topics[row.topic] + ' · ' + row.authorName : row.authorName)).join('')}</div>` :
+      '<p>No discussions from this roundup are available.</p>');
+  } catch (error) {
+    if (current()) show(`<p role="status">${escapeHTML(humanError(error))}</p><button type="button" class="social-secondary" data-retry-roundup>Retry</button>`);
+  }
 }
 function profileTabs(current = 'posts') {
   return `<nav class="signal-segment social-profile-tabs" aria-label="Your profile views">
@@ -1680,6 +1825,9 @@ function renderSettings() {
 
   const preferences = `
     <section class="${panelClass('preferences')}" data-settings-panel="preferences" role="tabpanel">
+      ${state.mode === 'firebase' ? `<article class="settings25-card"><h2>Muted topics</h2>
+        <p>Hide topics from Home and the weekly roundup across devices.</p>
+        <div data-topic-preference-section="muted">${topicPreferencesMarkup('muted')}</div></article>` : ''}
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>Recently viewed</h2><p>Reopen posts you viewed in this browser.</p></div><button type="button" class="btn btn-secondary" data-route="recent">View history</button></div>
       </article>
@@ -1717,6 +1865,8 @@ function renderSettings() {
 
   const notifications = `
     <section class="${panelClass('notifications')}" data-settings-panel="notifications" role="tabpanel">
+      ${state.mode === 'firebase' ? `<article class="settings25-card"><div data-topic-preference-section="roundup">${topicPreferencesMarkup('roundup')}</div>
+        <p>See active discussions from followed topics in Alerts once a week.</p></article>` : ''}
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>Notification preferences</h2><p>These controls affect the real Tefsen notification center. Turning a category off removes those supported alerts from your notification view.</p></div><button class="btn btn-secondary" type="button" data-route="notifications">Open Notifications</button></div>
         <div class="settings25-row"><div class="settings25-row-copy"><b>Community activity</b><p>Supported replies, likes and public Community activity records for your posts.</p></div>${settingsToggleMarkup('notificationCommunityActivity',s.notificationCommunityActivity,'Community activity notifications')}</div>
@@ -1942,6 +2092,7 @@ function renderRoute() {
     case 'collection': void renderSharedCollection(param, param2); break;
     case 'library': if (['scheduled','archive'].includes(param)) void renderPostLibrary(param); else go('library/archive'); break;
     case 'notifications': renderNotifications(); break;
+    case 'roundup': if (/^weekly_roundup_\d{4}-\d{2}-\d{2}$/.test(param || '')) void renderWeeklyRoundup(param); else go('notifications'); break;
     case 'messages': go('home'); break;
     case 'leaderboard': go('home'); break;
     case 'profile': renderProfile(param || '', param2 || ''); break;
@@ -1963,7 +2114,7 @@ function renderRoute() {
 function readComposerOptions(form) {
   const fields = ['topic', 'replyAudience', 'spoiler', 'seriesTitle', 'quotedPostId', 'scheduleTime'];
   return { ...Object.fromEntries(fields.map(field => [field, form.elements.namedItem(field)?.value || ''])),
-    ama: Boolean(form.elements.namedItem('ama')?.checked) };
+    ama: Boolean(form.elements.namedItem('ama')?.checked), hideLinkPreview: Boolean(form.elements.namedItem('hideLinkPreview')?.checked) };
 }
 
 function composerDraftCopies(ownerId) { return feedPreference(ownerId, 'draftCopies', []); }
@@ -2020,7 +2171,8 @@ function openComposer(loadedCopy = null) {
       <label>Spoiler label <input class="input" name="spoiler" maxlength="60" value="${escapeHTML(options.spoiler)}" placeholder="Optional, e.g. Match result"></label>
       <label>Series name <input class="input" name="seriesTitle" maxlength="60" value="${escapeHTML(options.seriesTitle)}" placeholder="Optional"></label>
       <label><input type="checkbox" name="ama" ${options.ama ? 'checked' : ''}> Ask me anything</label>
-      ${state.mode === 'firebase' ? `<label>Schedule post <input class="input" type="datetime-local" name="scheduleTime" value="${escapeHTML(options.scheduleTime)}"><small>Use your local date and time.</small></label>` : ''}
+      ${state.mode === 'firebase' ? `<label>Schedule post <input class="input" type="datetime-local" name="scheduleTime" value="${escapeHTML(options.scheduleTime)}"><small>Use your local date and time.</small></label>
+      <label><input type="checkbox" name="hideLinkPreview" ${options.hideLinkPreview ? 'checked' : ''}> Hide Tefsen link preview</label>` : ''}
       <input type="hidden" name="quotedPostId" value="${escapeHTML(options.quotedPostId)}">
       ${options.quotedPostId ? '<div data-quote-draft>Quoting a Tefsen post <button type="button" class="social-secondary" data-remove-quote>Remove quote</button></div>' : ''}
     </div>
@@ -2149,7 +2301,15 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
-  const command = event.target.closest('[data-share-collection], [data-copy-collection], [data-set-collection], [data-following-lists], [data-list-member], [data-list-rename], [data-list-delete], [data-library-post], [data-library-retry], [data-archive-post], [data-quote-post], [data-remove-quote], [data-translate-post], [data-translate-reply], [data-retry-profile-replies]');
+  if (event.target.closest('[data-retry-roundup]')) { void renderWeeklyRoundup(routeParts()[1]); return; }
+  if (event.target.closest('[data-retry-topic-preferences]') && state.user) { observeTopicPreferences(state.user); return; }
+  const muteTopic = event.target.closest('[data-mute-topic]');
+  if (muteTopic && topicPreferences) {
+    const topic = muteTopic.dataset.muteTopic;
+    await saveTopicPreference('topicMute', { topic, enabled: !topicPreferences.muted.includes(topic) });
+    return;
+  }
+  const command = event.target.closest('[data-share-collection], [data-copy-collection], [data-set-collection], [data-following-lists], [data-list-member], [data-list-rename], [data-list-delete], [data-library-post], [data-library-retry], [data-edit-scheduled-post], [data-archive-post], [data-quote-post], [data-remove-quote], [data-translate-post], [data-translate-reply], [data-retry-profile-replies]');
   if (command) {
     const data = command.dataset;
     if ('shareCollection' in data) { if (activeSavedFolder) await openCollectionSharing(activeSavedFolder); }
@@ -2165,6 +2325,7 @@ async function handleClick(event) {
     }
     else if (data.listDelete) await loadFollowingLists('followingListDelete', { listId: data.listDelete });
     else if (data.libraryRetry) await renderPostLibrary(data.libraryRetry);
+    else if (data.editScheduledPost && state.user) openScheduledEditor(command);
     else if (data.libraryPost && state.user) await withButton(command, async () => {
       const viewer = state.user;
       const kind = data.libraryKind;
@@ -2403,6 +2564,8 @@ async function handleClick(event) {
     form.elements.namedItem('spoiler').value = '';
     form.elements.namedItem('seriesTitle').value = '';
     form.elements.namedItem('ama').checked = false;
+    const preview = form.elements.namedItem('hideLinkPreview');
+    if (preview) preview.checked = false;
     form.elements.namedItem('quotedPostId').value = '';
     const schedule = form.elements.namedItem('scheduleTime');
     if (schedule) schedule.value = '';
@@ -2528,6 +2691,7 @@ async function handleClick(event) {
 
 async function handleSubmit(event) {
   const form = event.target;
+  if (form.matches('[data-schedule-editor]')) { event.preventDefault(); await saveScheduledEditor(form); return; }
   if (form.matches('[data-translation-form]')) { event.preventDefault(); await handleTranslation(form); return; }
   if (form.matches('[data-following-list-form]')) {
     event.preventDefault();
@@ -2616,6 +2780,7 @@ async function handleCompose(form) {
     if (value && (field !== 'replyAudience' || value !== 'everyone')) options[field] = value;
   }
   if (optionSnapshot.ama) options.ama = true;
+  if (optionSnapshot.hideLinkPreview) options.hideLinkPreview = true;
   if (optionSnapshot.scheduleTime) options.publishAtMillis = new Date(optionSnapshot.scheduleTime).getTime();
   errorEl.textContent='';
   if(!validation.valid){ errorEl.textContent=validation.message; return; }
@@ -2975,6 +3140,7 @@ async function withButton(button, task) {
 
 function handleInput(event) {
   const field = event.target;
+  if (field.matches('[data-weekly-roundup]')) { void saveTopicPreference('weeklyRoundupSet', { enabled:field.checked }); return; }
   if (field.matches('[data-following-list-filter]')) {
     selectedFollowingList = field.value;
     void renderHome();

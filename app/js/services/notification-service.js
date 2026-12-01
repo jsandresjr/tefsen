@@ -35,6 +35,7 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
   const isLike=type.includes('like');
   const isMention=type === 'mention';
   const isPoll=type === 'poll_closed';
+  const isRoundup=type === 'weekly_roundup' && /^weekly_roundup_\d{4}-\d{2}-\d{2}$/.test(id) && raw.accountInbox === true;
 
   const title=clean(
     raw.title ||
@@ -47,13 +48,13 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
   return {
     id:`activity:${id}`,
     source:'activity',
-    type:isMention?'mention':isReply?'reply':isLike?'like':'activity',
+    type:isRoundup?'weekly_roundup':isMention?'mention':isReply?'reply':isLike?'like':'activity',
     category:'activity',
     priority:isReply?'normal':'info',
     title,
     message:rawText || (isReply ? 'Someone added a public reply.' : isLike ? 'Someone liked your public post.' : 'You have a new update.'),
-    route:routeFromActivity(raw),
-    actionLabel:isPoll?'View poll results':isReply?'Open post':'View update',
+    route:isRoundup?`roundup/${id}`:routeFromActivity(raw),
+    actionLabel:isRoundup?'Open weekly roundup':isPoll?'View poll results':isReply?'Open post':'View update',
     read:Boolean(raw.read||raw.isRead||readIds.has(`activity:${id}`)),
     accountInbox: raw.accountInbox === true,
     createdAt:raw.createdAt||raw.timestamp||raw.updatedAt||null,

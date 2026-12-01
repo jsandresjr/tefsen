@@ -138,6 +138,7 @@ export function buildSettingsModel({ profile = {}, user = {}, settings = {}, adm
 
 function notificationEnabled(item, settings) {
   if (!item) return false;
+  if (item.type === 'weekly_roundup') return true;
   if (item.source === 'activity' || item.category === 'activity') {
     return settings.notificationCommunityActivity;
   }

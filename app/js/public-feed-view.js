@@ -38,6 +38,15 @@ function entryMarkup(entry, { link = false, reply = false } = {}) {
   </article>`;
 }
 
+export function seriesNavigationMarkup(context) {
+  const links = [
+    [context?.previousInSeries, 'Previous in series'],
+    [context?.nextInSeries, 'Next in series']
+  ].filter(([row]) => validPublicEntryId(row?.postId)).map(([row, label]) =>
+    `<a class="social-secondary" href="#/post/${encodeURIComponent(row.postId)}">${label}</a>`).join('');
+  return links ? `<nav class="social-thread-tools" aria-label="Post series">${links}</nav>` : '';
+}
+
 function guestContextMarkup(page) {
   const { quote, link, series = [] } = page.context || {};
   const card = (row, label) => /^[\w-]{1,128}$/.test(row?.postId || '')
@@ -45,6 +54,7 @@ function guestContextMarkup(page) {
   const otherPosts = series.filter(row => row.postId !== page.post.id);
   return (quote ? card(quote, `Quoted post · ${quote.authorName}`) : page.context && page.post.hasQuote ? '<p>Quoted post unavailable.</p>' : '') +
     (link && link.postId !== quote?.postId ? card(link, `Tefsen link · ${link.authorName}`) : '') +
+    seriesNavigationMarkup(page.context) +
     (otherPosts.length ? `<details><summary>More from this series</summary>${otherPosts.map(row => card(row, row.authorName)).join('')}</details>` : '');
 }
 

@@ -51,3 +51,13 @@ test('retired opportunity alerts leave the social inbox', () => {
   assert.deepEqual(model.items.map(item => item.route), ['post/post-123']);
   assert.equal(model.unreadCount, 1);
 });
+
+test('weekly roundups open only from a matching private inbox notification', () => {
+  const id = 'weekly_roundup_2026-12-07';
+  const notification = { id, type:'WEEKLY_ROUNDUP', title:'Weekly topic roundup' };
+  const privateItem = buildNotificationCenterModel({ activityNotifications:[{ ...notification, accountInbox:true }] }).items[0];
+  assert.equal(privateItem.route, `roundup/${id}`);
+  assert.equal(privateItem.type, 'weekly_roundup');
+  const publicItem = buildNotificationCenterModel({ activityNotifications:[notification] }).items[0];
+  assert.equal(publicItem.route, '');
+});
