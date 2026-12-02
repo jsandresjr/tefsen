@@ -13,13 +13,13 @@ import {
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
-  getProfile, watchOwnProfilePhoto, watchTopicPreferences, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
+  getProfile, watchOwnProfilePhoto, watchTopicPreferences, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, enrichPostAuthor, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
   subscribeComments, addComment, getNotifications, getNotificationReadIds, getSyncedNotificationReadIds, markNotificationRead, markNotificationsRead,
   getUserSettings, saveUserSettings,
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=92';
+} from './services/data-service.js?v=94';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
 import { buildNotificationCenterModel } from './services/notification-service.js?v=90';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
@@ -29,7 +29,7 @@ import {
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
 } from './services/settings-service.js?v=90';
-import { createPublicFeedView, feedIntroMarkup, seriesNavigationMarkup } from './public-feed-view.js?v=92';
+import { createPublicFeedView, seriesNavigationMarkup } from './public-feed-view.js?v=92';
 import { brandMark, signalArtwork } from './signal-design.js';
 import { validPublicEntryId, mergePublicFeedPage } from './services/public-feed-model.mjs?v=88';
 import { readPublicFeed } from './services/public-feed-service.js?v=90';
@@ -199,6 +199,7 @@ let savedSearch = '';
 let savedOldestFirst = false;
 let savedRenderVersion = 0;
 const likeRequests = new Set();
+let likeWriteRevision = 0;
 const replyRequests = new Set();
 let adminCapability = false;
 let currentAdminReports = [];
@@ -409,11 +410,10 @@ function humanError(error) {
 async function boot() {
   if(appStarted)return;
   appStarted=true;
-  try { await setInterfaceLanguage(); } catch { /* English remains available if a catalog cannot load. */ }
   applyRuntimeSettings(readSettingsCache('guest'));
   root.innerHTML=loadingScreen();
   try{
-    const env=await initFirebase();
+    const [env] = await Promise.all([initFirebase(), setInterfaceLanguage().catch(() => {})]);
     if(env.mode==='demo' && window.TEFSEN_FORCE_DEMO_MODE!==true)
       throw new Error('Production Firebase is unavailable.');
     setState({mode:env.mode,initialized:true});
@@ -424,11 +424,30 @@ async function boot() {
     root.innerHTML=`<main id="app-main" class="app-error-screen"><div><h1>Tefsen is unavailable</h1><p>Unable to connect to Firebase. Check your internet connection and try again.</p><button class="btn btn-primary" type="button" data-retry-boot>${uiMarkup("Retry")}</button></div></main>`;
   }
 }
+
+let feedDrawFrame = 0;
+function refreshFeedViews() {
+  if (currentRoute() === 'post') {
+    activeThreadTools?.refreshFeedPost();
+    return;
+  }
+  if (feedDrawFrame) return;
+  const viewer = state.user;
+  feedDrawFrame = requestAnimationFrame(() => {
+    feedDrawFrame = 0;
+    const [route, profileId] = routeParts();
+    if (viewer !== state.user) return;
+    if (route === 'home') void renderHome();
+    if (route === 'profile' && (!profileId || profileId === viewer?.uid)) renderRoute();
+  });
+}
+
 async function handleAuthChange(user) {
   const previousUser = state.user;
   if (previousUser && previousUser.uid !== user?.uid) modalRoot.innerHTML = '';
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
+  cancelAnimationFrame(feedDrawFrame);feedDrawFrame=0;
   stopOwnPhoto?.();stopOwnPhoto=null;
   stopMemberActivity?.();stopMemberActivity=null;
   stopTopicPreferences?.();stopTopicPreferences=null;
@@ -486,7 +505,7 @@ async function handleAuthChange(user) {
       setState({ profile: { ...state.profile, ...photo }, posts: state.posts.map(post =>
         postBelongsToUser(post, userId) ? { ...post, authorPhotoUrl: photo.photoUrl } : post) });
       const [route, profileId] = routeParts();
-      if (route === 'home' || (route === 'profile' && (!profileId || profileId === userId))) renderRoute();
+      if (route === 'home' || (route === 'profile' && (!profileId || profileId === userId))) refreshFeedViews();
     });
     // Auth + essential profile are sufficient to render. Other account calls
     // are optional and must never leave the app on a perpetual spinner.
@@ -499,7 +518,7 @@ async function handleAuthChange(user) {
       if(state.user?.uid!==userId)return;
       feedHasLoaded=true;
       setState({ posts });
-      renderRoute();
+      refreshFeedViews();
 
       // Reconcile the current user's exact like documents and server counts.
       // This avoids stale hearts/counts after refresh when collection-group
@@ -511,17 +530,22 @@ async function handleAuthChange(user) {
         likeHydrationKey = hydrationKey;
         likeHydrationAt = now;
         const run = ++likeHydrationRun;
+        const atWriteRevision = likeWriteRevision;
         void hydratePostLikeState(state.mode, state.user.uid, visibleIds).then(result => {
-          if (run !== likeHydrationRun || state.user?.uid!==userId) return;
-          reactionState.liked = result.liked;
-          let changed = false;
-          for (const post of posts) {
-            if (!result.counts.has(post.id)) continue;
-            const next = result.counts.get(post.id);
-            if (Number(post.likeCount || 0) !== next) { post.likeCount = next; changed = true; }
+          if (run !== likeHydrationRun || state.user?.uid!==userId || atWriteRevision !== likeWriteRevision) return;
+          for (const id of visibleIds) {
+            if (likeRequests.has(id)) continue;
+            if (result.liked.has(id)) reactionState.liked.add(id);
+            else reactionState.liked.delete(id);
           }
-          if (changed) setState({ posts: [...posts] });
-          renderRoute();
+          const latest = state.posts;
+          const updated = latest.map(post => {
+            if (!result.counts.has(post.id) || likeRequests.has(post.id)) return post;
+            const next = result.counts.get(post.id);
+            return Number(post.likeCount || 0) === next ? post : { ...post, likeCount:next };
+          });
+          if (updated.some((post, index) => post !== latest[index])) setState({ posts:updated });
+          refreshFeedViews();
         }).catch(error => console.warn('Like-state reconciliation failed:', error));
       }
     }, error => {
@@ -529,7 +553,7 @@ async function handleAuthChange(user) {
       feedHasLoaded=true;
       console.error(error);
       toast("Could not load posts. Check Firestore rules and collection mapping.", 'error');
-      renderRoute();
+      refreshFeedViews();
     });
     stopFollowing = subscribeFollowingFeed(state.mode, userId, feed => {
       if (state.user?.uid !== userId) return;
@@ -571,7 +595,8 @@ async function handleAuthChange(user) {
         activityNotifications,readIds
       }),currentUserSettings);
       setState({notifications:model.items,unreadCount:model.unreadCount});
-      renderRoute();
+      if (currentRoute() === 'post') activeThreadTools?.refreshReactions();
+      else renderRoute();
     }).catch(error=>console.warn('Optional account data unavailable',error));
   }catch(error){
     if(state.user?.uid!==userId)return;
@@ -702,24 +727,36 @@ function unreadBadgeMarkup() {
 
 function renderShell(content, options = {}) {
   const route = currentRoute();
+  const shellKey = JSON.stringify([state.user?.uid, location.hash, document.documentElement.lang]);
+  const existing = root.querySelector('[data-social-shell]');
+  if (existing?.dataset.socialShell === shellKey) {
+    const region = existing.querySelector('.content-wrap');
+    region.classList.toggle('wide', Boolean(options.wide));
+    region.innerHTML = content;
+    const alerts = existing.querySelector('.social-dock [data-route="notifications"]');
+    alerts.querySelector('small')?.remove();
+    alerts.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
+    normalizeRenderedAccessibility(region);
+    return;
+  }
   const showProfileActive = route === 'saved' || (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
+  const entering = lastRenderedRoute && lastRenderedRoute !== route;
   const targetScroll=lastRenderedRoute===route?window.scrollY:(scrollByRoute.get(route)||0);
   if(lastRenderedRoute && lastRenderedRoute!==route)scrollByRoute.set(lastRenderedRoute,window.scrollY);
   lastRenderedRoute=route;
   root.innerHTML = `
-    <div class="app-shell tefsen-text-social">
+    <div class="app-shell tefsen-text-social" data-social-shell="${escapeHTML(shellKey)}">
       <header class="topbar social-topbar">
         <button class="topbar-brand social-brand" type="button" data-route="home" aria-label="${uiMarkup("Tefsen home")}">
           ${brandMark()}<span>Tefsen</span>
         </button>
         <div class="topbar-actions">
           <button class="icon-button" type="button" data-route="search" aria-label="${uiMarkup("Search people and posts")}">${icon('search',22)}</button>
-          ${quickThemeButtonMarkup()}
           <button class="icon-button" type="button" data-profile-menu aria-label="${uiMarkup("More options")}" aria-haspopup="menu" aria-expanded="${state.ui.profileMenu ? 'true' : 'false'}">${icon('more',22)}</button>
         </div>
       </header>
       <main id="app-main" class="main-area social-main" tabindex="-1">
-        <div class="content-wrap ${options.wide ? 'wide' : ''}">${content}</div>
+        <div class="content-wrap ${options.wide ? 'wide' : ''} ${entering ? 'social-route-enter' : ''}">${content}</div>
       </main>
       <nav class="mobile-bottom social-mobile-nav" aria-label="${uiMarkup("Main navigation")}">
         <div class="social-dock">
@@ -736,29 +773,34 @@ function renderShell(content, options = {}) {
 }
 function renderProfileDropdown() {
   const p = state.profile || {};
+  const username = String(p.username || '').replace(/^@+/, '');
   return `<div class="profile-menu-backdrop" data-profile-menu-dismiss aria-hidden="true"></div>
     <section class="dropdown profile-dropdown" data-dropdown role="menu" aria-label="${uiMarkup("Account menu")}">
-      <div class="dropdown-user">${avatar(p,'sm')}<div><b>${escapeHTML(p.fullName || 'Tefsen User')}</b><small>Public text community</small></div></div>
-      <button type="button" data-route="profile" role="menuitem">${icon('user',17)} <span>${uiMarkup("Your profile")}</span></button>
-      <button type="button" data-route="saved" role="menuitem">${icon('bookmark',17)} <span>${uiMarkup("Saved posts")}</span></button>
-      <button type="button" data-route="subscription" role="menuitem">${icon('info',17)} <span>Tefsen Verification</span></button>
-      <button type="button" data-route="settings" role="menuitem">${icon('settings',17)} <span>Settings and privacy</span></button>
-      ${adminCapability ? `<button type="button" data-route="admin" role="menuitem">${icon('check',17)} ${uiMarkup("Moderation")}</button>` : ''}
-      <div class="dropdown-separator"></div>
-      <button type="button" class="dropdown-danger" data-logout role="menuitem">${icon('logout',17)} ${uiMarkup("Sign out")}</button>
+      <div class="dropdown-user" role="presentation">${avatar(p,'sm')}<div><b>${escapeHTML(p.fullName || uiText('Tefsen member'))}</b>${username ? `<small>@${escapeHTML(username)}</small>` : ''}</div></div>
+      <button type="button" data-route="profile" role="menuitem" tabindex="-1">${icon('user',17)} <span>${uiMarkup("Your profile")}</span></button>
+      <button type="button" data-route="saved" role="menuitem" tabindex="-1">${icon('bookmark',17)} <span>${uiMarkup("Saved posts")}</span></button>
+      <div class="dropdown-separator" role="separator"></div>
+      <button type="button" data-open-appearance role="menuitem" tabindex="-1">${icon('palette',17)} <span>${uiMarkup("Appearance")}</span></button>
+      <button type="button" data-route="settings" role="menuitem" tabindex="-1">${icon('settings',17)} <span>${uiMarkup("Settings and privacy")}</span></button>
+      <button type="button" data-route="subscription" role="menuitem" tabindex="-1">${icon('info',17)} <span>Tefsen Verification</span></button>
+      ${adminCapability ? `<button type="button" data-route="admin" role="menuitem" tabindex="-1">${icon('check',17)} ${uiMarkup("Moderation")}</button>` : ''}
+      <div class="dropdown-separator" role="separator"></div>
+      <button type="button" class="dropdown-danger" data-logout role="menuitem" tabindex="-1">${icon('logout',17)} ${uiMarkup("Sign out")}</button>
     </section>`;
 }
-function syncProfileMenu() {
+function syncProfileMenu(restoreFocus = false) {
   document.querySelectorAll('.profile-menu-backdrop, .profile-dropdown').forEach(el => el.remove());
   const trigger = document.querySelector('[data-profile-menu]');
   if (!state.ui.profileMenu) {
     trigger?.setAttribute('aria-expanded', 'false');
     document.documentElement.classList.remove('profile-menu-open');
+    if (restoreFocus) trigger?.focus({preventScroll:true});
     return;
   }
   root.insertAdjacentHTML('afterend', renderProfileDropdown());
   trigger?.setAttribute('aria-expanded', 'true');
   document.documentElement.classList.add('profile-menu-open');
+  document.querySelector('.profile-dropdown [role="menuitem"]')?.focus({preventScroll:true});
 }
 
 function scorePost(p) { return Number(p.trendingScore || 0) || Number(p.likeCount || 0) * 2 + Number(p.commentCount || 0) * 3; }
@@ -1073,7 +1115,19 @@ function postCard(post) {
     </footer>
   </article>`;
 }
-async function renderHome() {
+function homeTopicsMarkup(followed, open) {
+  const followedIds = new Set(followed.filter(id => ownOption(topics, id)));
+  const links = ids => ids.map(id => `<a href="#/topic/${id}" data-home-topic="${id}">${uiMarkup(topics[id])}</a>`).join('');
+  return `<details class="home-topics" ${open ? 'open' : ''}>
+    <summary>${icon('compass',18)} <span>${uiMarkup('Topics')}</span><span class="home-topics-chevron" aria-hidden="true"></span></summary>
+    <div class="home-topics-panel">
+      ${followedIds.size ? `<p>${uiMarkup('Followed topics')}</p><div class="home-topic-links">${links([...followedIds])}</div>` : ''}
+      <div class="home-topic-links">${links(Object.keys(topics).filter(id => !followedIds.has(id)))}</div>
+    </div>
+  </details>`;
+}
+
+async function renderHome(switchFeed = false) {
   if (state.mode === 'firebase' && state.user && followedTopics === null) {
     const viewer = state.user;
     followedTopics = [];
@@ -1107,6 +1161,10 @@ async function renderHome() {
   const mutedWords = feedPreference(state.user?.uid, 'words', []).map(word => word.toLowerCase());
   const mutedTopics = new Set(topicPreferences?.muted);
   const visibleFollowedTopics = (followedTopics || []).filter(topic => !mutedTopics.has(topic));
+  const topicsControl = root.querySelector('.home-topics');
+  const focusedTopic = topicsControl?.contains(document.activeElement)
+    ? document.activeElement.dataset.homeTopic || 'summary' : null;
+  const focusedFeedTab = document.activeElement?.matches('.social-feed-tabs [data-feed-tab]');
   const posts = feed.filter(post => (!following || !members || members.has(post.firebaseUid || post.authorId)) && !hiddenPosts.has(post.id) && !mutedTopics.has(post.topic) && !mutedWords.some(word =>
     String(post.title || '').toLowerCase().includes(word) || String(post.content || '').toLowerCase().includes(word)));
   let cards;
@@ -1122,16 +1180,34 @@ async function renderHome() {
     cards = `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">${uiMarkup("Write a post")}</button></section>`;
   }
   const content = `${demoBanner()}
-    <div class="social-feed-tabs" role="group" aria-label="Feed selection">
+    <div class="social-feed-tabs" role="group" aria-label="${uiMarkup("Feed selection")}" data-selected-feed="${following ? 'following' : 'recent'}">
+      <span class="home-feed-indicator" aria-hidden="true"></span>
       <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">${uiMarkup("Public feed")}</button>
       <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">${uiMarkup("Following")}</button>
     </div>
     ${following && state.mode === 'firebase' ? `<div class="social-thread-tools">${privateFollowingLists?.length ? `<label>Show <select class="select" data-following-list-filter><option value="">${uiMarkup("All following")}</option>${privateFollowingLists.map(list => `<option value="${escapeHTML(list.id)}" ${list.id === selectedFollowingList ? 'selected' : ''}>${escapeHTML(list.name)}</option>`).join('')}</select></label>` : ''}<button type="button" class="social-secondary" data-following-lists>${uiMarkup("Manage lists")}</button></div>` : ''}
-    ${following ? '' : feedIntroMarkup(true) + topicsMenu()}
-    ${visibleFollowedTopics.length ? `<div class="social-thread-tools" aria-label="${uiMarkup("Followed topics")}">${visibleFollowedTopics.map(topicLink).join('')}</div>` : ''}
+    ${following ? '' : `<button class="home-write" type="button" data-action="compose">
+      <span aria-hidden="true">${avatar(state.profile,'sm')}</span>
+      <span class="home-write-label">${uiMarkup('Share a thought…')}</span>
+      <span class="home-write-icon">${icon('edit',18)}</span>
+    </button>${homeTopicsMarkup(visibleFollowedTopics, topicsControl?.open)}`}
     ${following && followingFeed?.partial ? `<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>` : ''}
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
+  if (focusedTopic) {
+    const nextTopics = root.querySelector('.home-topics');
+    const next = Array.from(nextTopics?.querySelectorAll('[data-home-topic]') || []).find(link => link.dataset.homeTopic === focusedTopic);
+    (next || nextTopics?.querySelector('summary'))?.focus({preventScroll:true});
+  }
+  if (switchFeed || focusedFeedTab) {
+    const tabs = root.querySelector('.social-feed-tabs');
+    tabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+    if (switchFeed && !currentUserSettings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const indicator = tabs.querySelector('.home-feed-indicator');
+      indicator.animate?.([{transform:`translateX(${following ? '0%' : '100%'})`},
+        {transform:`translateX(${following ? '100%' : '0%'})`}], {duration:165, easing:'ease-out'});
+    }
+  }
 }
 function drawSavedLibraryResults() {
   const list = root.querySelector('[data-saved-results]');
@@ -1295,6 +1371,36 @@ function openThreadReadingDialog(title, content) {
   return dialog;
 }
 
+function replyTargetPreview(id, reply, disabled, animate = false) {
+  const name = reply?.authorName || uiText('Tefsen member');
+  const excerpt = String(reply?.content || '').slice(0, 120);
+  return `<div class="social-reply-context${animate ? ' reply-target-enter' : ''}" data-reply-context ${id ? '' : 'hidden'}>
+    ${icon('comment',17)}
+    <div class="reply-target-copy" aria-live="polite">
+      <strong id="reply-target-label" data-reply-target-label>${id ? (reply ? uiMarkup('Replying to {0}', name) : uiMarkup('Earlier reply unavailable')) : ''}</strong>
+      <span data-reply-target-excerpt>${escapeHTML(excerpt)}</span>
+    </div>
+    <button type="button" class="social-secondary" data-clear-reply-target aria-label="${uiMarkup('Clear reply target')}" ${disabled ? 'disabled' : ''}>${icon('close',18)}</button>
+  </div>`;
+}
+
+function showReplyTarget(form, id, target) {
+  const preview = form.querySelector('[data-reply-context]');
+  const next = document.createElement('template');
+  next.innerHTML = replyTargetPreview(id, target, false, Boolean(id));
+  preview.replaceWith(next.content);
+  form.dataset.replyTarget = id || '';
+  const field = form.elements.namedItem('content');
+  if (id) field.setAttribute('aria-describedby', 'reply-target-label');
+  else field.removeAttribute('aria-describedby');
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = submit.dataset.repliesClosed === 'true' || Boolean(id && !target);
+}
+
+function isReplyTargetAvailable(reply) {
+  return reply && reply.hidden !== true && (reply.visibilityStatus == null || reply.visibilityStatus === 'VISIBLE');
+}
+
 async function renderPostDetail(postId, focusReplyId = '') {
   leavePostDetail();
   const version = postDetailVersion;
@@ -1314,11 +1420,12 @@ async function renderPostDetail(postId, focusReplyId = '') {
   let replyFocusBeforeLoad;
   let replyFormBeforeLoad;
   let post = state.posts.find(p => p.id === postId);
+  const readDirectly = !post;
   if (!post) {
     replyFocusBeforeLoad = focusedReply();
     replyFormBeforeLoad = visibleReplyForm();
     renderShell(`<p class="social-subtle" role="status">${uiMarkup("Loading conversation…")}</p>`);
-    post = await getPost(state.mode, postId, { requireServer: true }).catch(() => null);
+    post = await getPost(state.mode, postId, { requireServer:true, withAuthor:false }).catch(() => null);
   }
   if (!isCurrent()) return;
   const unavailable = () => {
@@ -1328,7 +1435,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
     renderShell(emptyState('info',uiText("Post unavailable"),"It may have been removed or you may not have permission to view it."));
   };
   if (!post) return unavailable();
-  if (post.status === 'archived') return unavailable();
+  if (post.status === 'archived' || post.hidden) return unavailable();
 
   const followersOnly = post.visibility === 'followers';
   if (followersOnly) {
@@ -1336,12 +1443,14 @@ async function renderPostDetail(postId, focusReplyId = '') {
     if (post.status !== 'published' || post.hidden || (author !== userId &&
       (followingFailed || (followingFeed && !followingFeed.authors.has(author))))) return unavailable();
     if (author !== userId) followerThread = { author, revoke: unavailable };
-    stopPostAvailability = watchPostAvailability(postId, unavailable);
   }
 
   const legacyStory = post.postType === 'success_story' || post.postType === 'journey_story';
   if (!followersOnly && legacyStory && (post.status !== 'published' || post.visibility !== 'public') &&
       post.authorId !== userId && !adminCapability) return unavailable();
+  if (state.mode === 'firebase' && post.status === 'published' && (followersOnly || post.visibility === 'public')) {
+    stopPostAvailability = watchPostAvailability(postId, unavailable, post.visibility);
+  }
 
   if (validPublicEntryId(postId)) {
     const visits = feedPreference(userId, 'recent', []).filter(id => id !== postId);
@@ -1413,12 +1522,6 @@ async function renderPostDetail(postId, focusReplyId = '') {
       }).catch(() => {})
     ]);
   }
-  const replyContext = () => {
-    const target = replyTarget?.postId === postId ? replyTarget.id : null;
-    const reply = target && currentComments.find(row => row.id === target);
-    return { target, label: reply ? uiText('Replying to {0} · {1}', reply.authorName || uiText('Tefsen member'), reply.content.slice(0, 110))
-      : uiText('Earlier reply unavailable') };
-  };
   const draw = () => {
     const replyFocus = focusedReply() || (document.activeElement === document.body ? replyFocusBeforeLoad : null);
     const previousForm = visibleReplyForm() || replyFormBeforeLoad;
@@ -1447,9 +1550,11 @@ async function renderPostDetail(postId, focusReplyId = '') {
     const { quote, link, series = [] } = tools.context || {};
     const otherPosts = series.filter(row => row.postId !== postId);
     const replyOrders = { oldest: 'Oldest', newest: 'Newest', likes: 'Most liked', ...(post.ama ? { unanswered: 'Unanswered questions' } : {}) };
-    const { target, label } = replyContext();
+    const targetId = replyTarget?.postId === postId ? replyTarget.id : null;
+    const target = targetId ? replyIndex.get(targetId) : null;
+    const replyAvailable = isReplyTargetAvailable(target);
     const content = `<div class="social-conversation-header"><button type="button" class="public-icon" data-back aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button><h1>${uiMarkup("Conversation")}</h1><button type="button" class="public-icon" data-jump-replies aria-label="${uiMarkup("Jump to replies")}">${icon('comment',21)}</button></div>
-      <div class="signal-panel public-conversation">
+      <div class="signal-panel public-conversation" id="conversation-post" tabindex="-1">
       <div class="public-conversation-label">${signalArtwork()}${icon(followersOnly ? 'lock' : guestVisible ? 'globe' : 'message', 15)} ${followersOnly ? uiMarkup("Followers only") : guestVisible ? uiMarkup("Public post") : uiMarkup("Original post")}</div>
       <article class="panel detail-card">
         <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)}${relativeTime(post.createdAt ?? post.createdAtMillis)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
@@ -1473,16 +1578,16 @@ async function renderPostDetail(postId, focusReplyId = '') {
       ${own && tools.thread ? `<div class="social-thread-tools" role="group" aria-label="${uiMarkup("Who can reply")}">${Object.entries(replyAudiences).map(([id,label]) => `<button type="button" class="social-secondary" data-thread-action="reply-audience" data-audience="${id}" aria-pressed="${audience === id}">${uiMarkup(label)}</button>`).join('')}</div>` : ''}
       ${tools.error ? `<p role="status">${escapeHTML(tools.error)}</p>${!tools.thread ? `<button type="button" class="social-secondary" data-thread-action="retry">Retry conversation tools</button>` : ''}` : ''}
       </details>
-      <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? uiMarkup("Public replies") : uiMarkup("Replies")}</h2><span class="social-reply-count" aria-label="${uiMarkup("{0} replies", currentComments.length)}">${currentComments.length}</span></div>
+      <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? uiMarkup("Public replies") : uiMarkup("Replies")}</h2><span class="social-reply-count" aria-label="${uiMarkup("{0} replies", currentComments.length)}">${currentComments.length}</span><button type="button" class="public-icon conversation-return" data-back-to-post aria-label="${uiMarkup('Back to post')}">${icon('arrow-right',19)}</button></div>
       ${firstUnread() ? `<button type="button" class="social-secondary" data-jump-unread>${uiMarkup("Jump to unread replies")}</button>` : ''}
       ${replies.length > 1 ? `<label>${uiMarkup("Sort replies")} <select class="select" data-reply-sort>${Object.entries(replyOrders).map(([value,label]) => `<option value="${value}" ${value === tools.replySort ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>` : ''}
       <div class="social-reply-list">${replies.length ? replies.map(answer => answerCard(answer, replyIndex.get(answer.replyToId), guestVisible && validPublicEntryId(postId), own && Boolean(tools.thread), answer.id === pinnedReplyId, tools.likes?.has(answer.id), audience === 'closed', guestVisible && !post.spoiler && state.mode === 'firebase', openReplyOptions.has(answer.id))).join('') : repliesLoading ? `<p class="social-subtle" role="status">${uiMarkup("Checking for replies…")}</p>` : repliesFailed ? `<p class="social-subtle">${uiMarkup("Couldn’t load replies.")}</p><button type="button" class="social-secondary" data-retry-replies>${uiMarkup("Try again")}</button>` : emptyState('comment',uiText("No replies yet"),uiText("Be the first to reply."))}</div>
       ${audience === 'closed' ? `<p class="social-subtle">${uiMarkup("Replies are closed.")}</p>` : audience === 'following' ? `<p class="social-subtle">${uiMarkup("The author allows replies from people they follow.")}</p>` : ''}
-      <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-comment-owner="${escapeHTML(userId)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(target || '')}">
-        <div class="social-reply-context" data-reply-context ${target ? '' : 'hidden'}><span>${escapeHTML(label)}</span><button type="button" class="social-secondary" data-clear-reply-target>${uiMarkup("Clear")}</button></div>
-        <textarea class="textarea" name="content" aria-label="${uiMarkup("Your reply")}" placeholder="${uiMarkup(guestVisible ? "Public reply" : "Write a reply")}" required maxlength="1000" ${audience === 'closed' ? 'disabled' : ''} ${pendingReply ? 'readonly' : ''}>${escapeHTML(replyDraft)}</textarea>
+      <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-comment-owner="${escapeHTML(userId)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(targetId || '')}">
+        ${replyTargetPreview(targetId, replyAvailable ? target : null, pendingReply || audience === 'closed')}
+        <textarea class="textarea" name="content" aria-label="${uiMarkup("Your reply")}" ${targetId ? 'aria-describedby="reply-target-label"' : ''} placeholder="${uiMarkup(guestVisible ? "Public reply" : "Write a reply")}" required maxlength="1000" ${audience === 'closed' ? 'disabled' : ''} ${pendingReply ? 'readonly' : ''}>${escapeHTML(replyDraft)}</textarea>
         <div class="social-mention-results" data-mention-results aria-label="${uiMarkup("Suggested people")}"></div>
-        <div class="social-reply-actions"><small>${guestVisible ? uiMarkup("Anyone can read your reply.") : ''}</small><button class="signal-primary" type="submit" ${audience === 'closed' || pendingReply ? 'disabled' : ''} data-replies-closed="${audience === 'closed'}"><span data-reply-send-label aria-live="polite">${uiMarkup(pendingReply ? 'Sending…' : 'Send')}</span> ${icon('send',17)}</button></div>
+        <div class="social-reply-actions"><small>${guestVisible ? uiMarkup("Anyone can read your reply.") : ''}</small><button class="signal-primary" type="submit" ${audience === 'closed' || pendingReply || (targetId && !replyAvailable) ? 'disabled' : ''} data-replies-closed="${audience === 'closed'}"><span data-reply-send-label aria-live="polite">${uiMarkup(pendingReply ? 'Sending…' : 'Send')}</span> ${icon('send',17)}</button></div>
       </form></section>`;
     renderShell(content);
     const currentForm = visibleReplyForm();
@@ -1502,6 +1607,26 @@ async function renderPostDetail(postId, focusReplyId = '') {
   let replyIndex = new Map();
   activeThreadTools = {
     focusReply,
+    refreshReactions: queueMetadataDraw,
+    refreshFeedPost() {
+      if (!isCurrent()) return;
+      const next = state.posts.find(row => row.id === postId);
+      if (!next) return;
+      const contentFields = ['status', 'visibility', 'hidden', 'title', 'content', 'spoiler', 'replyAudience',
+        'guestPublic', 'seriesTitle', 'quotedPostId', 'ama'];
+      if (contentFields.some(key => next[key] !== post[key])) {
+        if (next.hidden || next.visibility !== post.visibility || next.status !== post.status) unavailable();
+        else void renderPostDetail(postId, focusReplyId);
+        return;
+      }
+      const authorFields = ['authorName', 'authorPhotoUrl', 'role', 'verified', 'likeCount', 'commentCount'];
+      const detailsChanged = authorFields.some(key => next[key] !== post[key]);
+      const likeButton = root.querySelector('.detail-card [data-like]');
+      const likeChanged = likeButton?.getAttribute('aria-pressed') !== String(reactionState.liked.has(postId));
+      if (!detailsChanged && !likeChanged) return;
+      post = next;
+      queueMetadataDraw();
+    },
     readPost() {
       if (!isCurrent() || post.spoiler || modalRoot.querySelector('[data-thread-reading][open]')) return;
       const panel = openThreadReadingDialog('Reading view', `<div class="thread-reading-settings">
@@ -1523,7 +1648,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
       const input = panel.querySelector('input');
       const status = panel.querySelector('[role="status"]');
       const results = panel.querySelector('.thread-search-matches');
-      const searchable = reply => reply.hidden !== true && (reply.visibilityStatus == null || reply.visibilityStatus === 'VISIBLE');
+      const searchable = isReplyTargetAvailable;
       updateReplyFinder = () => {
         if (!panel.open) return;
         const term = input.value.trim().toLowerCase();
@@ -1626,6 +1751,14 @@ async function renderPostDetail(postId, focusReplyId = '') {
   };
   draw();
   void loadTools();
+  if (readDirectly) {
+    const shown = post;
+    void enrichPostAuthor(state.mode, shown).then(authorPost => {
+      if (!isCurrent() || post !== shown || authorPost === shown) return;
+      post = authorPost;
+      queueMetadataDraw();
+    });
+  }
   if (state.mode === 'firebase' && (post.quotedPostId || post.seriesTitle || /tefsen\.com\//i.test(body))) {
     void socialAction(userId, 'postContext', { postId }).then(result => {
       tools.context = result;
@@ -1879,10 +2012,6 @@ function settingsThemeMarkup(selected = 'system') {
       <span><b>${uiMarkup(label)}</b><small>${uiMarkup(detail)}</small></span>
     </button>`).join('')}
   </div>`;
-}
-
-function quickThemeButtonMarkup() {
-  return `<button class="icon-button theme-quick-button" type="button" data-open-appearance aria-label="${uiMarkup("Appearance")}">${icon('palette', 22)}</button>`;
 }
 
 function openAppearance() {
@@ -2380,7 +2509,7 @@ function openComposer(loadedCopy = null) {
   const options = loadedCopy?.options || feedPreference(uid, 'draftOptions', {});
   modalRoot.innerHTML=`<div class="modal-backdrop social-compose-backdrop" data-modal-backdrop><section class="modal social-compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
     <form data-compose-form>
-    <header class="modal-head"><button class="close-btn" type="button" data-close-modal aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button><h2 id="compose-title" tabindex="-1">${uiMarkup("New post")}</h2><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>${uiMarkup("Post")}</button></header>
+    <header class="modal-head"><button class="close-btn" type="button" data-close-modal aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button><h2 id="compose-title" tabindex="-1" autofocus>${uiMarkup("New post")}</h2><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>${uiMarkup("Post")}</button></header>
     <div class="modal-body form-grid">
     <div class="signal-panel social-compose-audience">${signalArtwork()}${avatar(state.profile,'sm')}<span><strong>${escapeHTML(state.profile?.fullName || 'Posting profile')}</strong>${state.profile?.username ? `<small>@${escapeHTML(state.profile.username.replace(/^@+/, ''))}</small>` : ''}</span><span role="img" aria-label="${uiMarkup("Public feed")}">${icon('globe',19)}</span></div>
     <div class="form-error" data-compose-error role="status"></div>
@@ -2410,7 +2539,6 @@ function openComposer(loadedCopy = null) {
     <div class="social-compose-rule">${icon('info',20)}<div><strong>${uiMarkup("Before you post")}</strong><p>${uiMarkup("Only Tefsen links can be posted here. Posts flagged for review stay private.")}</p></div></div>
     </div></form></section></div>`;
   updateComposerDraftList(modalRoot.querySelector('[data-compose-form]'), uid);
-  modalRoot.querySelector('#compose-title')?.focus();
 }
 function openReportModal(postId) {
   const options=REPORT_REASONS.map(reason=>`<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('');
@@ -2526,6 +2654,12 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  const topicSummary = event.target.closest('.home-topics > summary');
+  if (topicSummary) {
+    const details = topicSummary.parentElement;
+    details.classList.toggle('home-topics-opening', !details.open);
+    return;
+  }
   if (event.target.closest('[data-reading-view]')) { activeThreadTools?.readPost(); return; }
   if (event.target.closest('[data-find-replies]')) { activeThreadTools?.findReplies(); return; }
   const activity = event.target.closest('[data-admin-activity-refresh], [data-admin-activity-more]');
@@ -2620,12 +2754,9 @@ async function handleClick(event) {
     const form = root.querySelector('[data-comment-form]');
     if (!form || !state.user || replyRequests.has(`${state.user.uid}:${form.dataset.commentForm}`)) return;
     const target = currentComments.find(row => row.id === reply.dataset.pickReply);
+    if (reply.dataset.pickReply && !isReplyTargetAvailable(target)) return;
     replyTarget = target ? { postId: form.dataset.commentForm, id: target.id } : null;
-    form.dataset.replyTarget = target?.id || '';
-    const context = form.querySelector('[data-reply-context]');
-    context.hidden = !target;
-    context.querySelector('span').textContent = target
-      ? `Replying to ${target.authorName || 'a member'} · ${String(target.content || '').slice(0, 110)}` : '';
+    showReplyTarget(form, target?.id, target);
     form.elements.namedItem('content').focus();
     return;
   }
@@ -2634,7 +2765,11 @@ async function handleClick(event) {
   const bookmarkNote = event.target.closest('[data-bookmark-note]');
   if (bookmarkNote) { openBookmarkNote(bookmarkNote.dataset.bookmarkNote); return; }
   if (event.target.closest('[data-retry-folders]')) { await renderSavedCommunity(); return; }
-  if (event.target.closest('[data-open-appearance]')) { openAppearance(); return; }
+  if (event.target.closest('[data-open-appearance]')) {
+    if (state.ui.profileMenu) { state.ui.profileMenu = false; syncProfileMenu(true); }
+    openAppearance();
+    return;
+  }
   const settingsTabEl = event.target.closest('[data-settings-tab]');
   if (settingsTabEl) { settingsTab = settingsTabEl.dataset.settingsTab || 'overview'; renderSettings(); return; }
 
@@ -2818,7 +2953,7 @@ async function handleClick(event) {
   if(searchModeButton){activeSearchMode=searchModeButton.dataset.searchMode==='posts'?'posts':'people';renderSearch(state.searchQuery);return;}
   if(event.target.closest('[data-search-retry]')){renderSearch(state.searchQuery);return;}
   const tab = event.target.closest('[data-feed-tab]');
-  if (tab) { if(state.activeFeedTab!==tab.dataset.feedTab){state.activeFeedTab=tab.dataset.feedTab;renderHome();} return; }
+  if (tab) { if(state.activeFeedTab!==tab.dataset.feedTab){state.activeFeedTab=tab.dataset.feedTab;renderHome(true);} return; }
   const adminModeration = event.target.closest('[data-admin-moderation-action]');
   if (adminModeration) { await handleAdminModeration(adminModeration); return; }
   const like = event.target.closest('[data-like]');
@@ -2888,7 +3023,7 @@ async function handleClick(event) {
   if (notification) { await handleNotification(notification); return; }
   if (event.target.closest('[data-back]')) { history.length > 1 ? history.back() : go('home'); return; }
   if (event.target.closest('[data-profile-menu]')) { state.ui.profileMenu = !state.ui.profileMenu; syncProfileMenu(); return; }
-  if (event.target.closest('[data-profile-menu-dismiss]')) { state.ui.profileMenu = false; syncProfileMenu(); return; }
+  if (event.target.closest('[data-profile-menu-dismiss]')) { state.ui.profileMenu = false; syncProfileMenu(true); return; }
   if (event.target.closest('[data-logout]')) { await logout(state.mode); return; }
   const profilePhotoEdit = event.target.closest('[data-profile-photo-edit]');
   if (profilePhotoEdit) {
@@ -2911,10 +3046,12 @@ async function handleClick(event) {
     return;
   }
   if (event.target.closest('[data-jump-unread]')) { activeThreadTools?.jumpUnread(); return; }
-  if (event.target.closest('[data-jump-replies]')) {
-    const heading = document.getElementById('conversation-replies');
-    heading?.focus();
-    heading?.scrollIntoView({ block: 'start' });
+  const jump = event.target.closest('[data-jump-replies], [data-back-to-post]');
+  if (jump) {
+    const destination = document.getElementById(jump.hasAttribute('data-back-to-post') ? 'conversation-post' : 'conversation-replies');
+    destination?.focus({preventScroll:true});
+    const reducedMotion = currentUserSettings.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    destination?.scrollIntoView({ block:'start', behavior:reducedMotion ? 'instant' : 'smooth' });
     return;
   }
   if (event.target.closest('[data-edit-profile]')) { openEditProfile(); return; }
@@ -3118,6 +3255,7 @@ async function handleLike(postId) {
   optimisticLiked ? reactionState.liked.add(postId) : reactionState.liked.delete(postId);
   if (post) post.likeCount = optimisticCount;
   likeRequests.add(postId);
+  likeWriteRevision++;
   syncLikeButtons(postId, optimisticLiked, optimisticCount, true);
 
   try {
@@ -3184,15 +3322,19 @@ async function handleComment(form) {
   if (text.length > 1000) { toast("Keep your reply to 1,000 characters.", 'error'); return; }
   const key = `${user.uid}:${postId}`;
   if (replyRequests.has(key)) return;
-  replyRequests.add(key);
   const replyToId = form.dataset.replyTarget || null;
+  if (replyToId && !currentComments.some(row => row.id === replyToId && isReplyTargetAvailable(row))) return;
+  replyRequests.add(key);
   const commentId = draftSubmissionId(localStorage, user.uid, text, postId, form.submissionAttempt, replyToId || '');
   form.submissionAttempt = { text, id: commentId, variant: replyToId || '' };
   function showPending(replyForm, pending) {
     if (!replyForm) return;
     const submit = replyForm.querySelector('button[type="submit"]');
+    const target = replyForm.dataset.replyTarget;
+    const closed = submit.dataset.repliesClosed === 'true';
     replyForm.elements.namedItem('content').readOnly = pending;
-    submit.disabled = pending || submit.dataset.repliesClosed === 'true';
+    replyForm.querySelector('[data-clear-reply-target]').disabled = pending || closed;
+    submit.disabled = pending || closed || Boolean(target && !currentComments.some(row => row.id === target && isReplyTargetAvailable(row)));
     submit.querySelector('[data-reply-send-label]').textContent = uiText(pending ? 'Sending…' : 'Send');
   }
   showPending(form, true);
@@ -3208,8 +3350,7 @@ async function handleComment(form) {
       const currentForm = currentField?.form;
       if (currentForm?.submissionAttempt?.id === commentId) delete currentForm.submissionAttempt;
       if (currentForm?.dataset.replyTarget === (replyToId || '')) {
-        currentForm.dataset.replyTarget = '';
-        currentForm.querySelector('[data-reply-context]').hidden = true;
+        showReplyTarget(currentForm, null, null);
       }
       if (mode === 'demo') renderPostDetail(postId, result.id);
     }
@@ -3571,7 +3712,21 @@ document.addEventListener('keydown', event => {
     if (search) search.focus();
     else go('search');
   }
-  if (event.key==='Escape' && state.ui.profileMenu) { state.ui.profileMenu = false; syncProfileMenu(); }
+  if (!state.ui.profileMenu) return;
+  if (['Escape','Tab'].includes(event.key)) {
+    state.ui.profileMenu = false;
+    syncProfileMenu(true);
+    if (event.key === 'Escape') event.preventDefault();
+    return;
+  }
+  if (['ArrowUp','ArrowDown','Home','End'].includes(event.key) && event.target.closest('.profile-dropdown')) {
+    const menuItems = Array.from(document.querySelectorAll('.profile-dropdown [role="menuitem"]'));
+    const current = menuItems.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? menuItems.length - 1
+      : (current + (event.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length;
+    event.preventDefault();
+    menuItems[next]?.focus();
+  }
 });
 
 if ('serviceWorker' in navigator) window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));

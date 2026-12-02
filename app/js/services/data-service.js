@@ -405,20 +405,23 @@ export function normalizePost(raw = {}, id = '') {
   };
 }
 
-async function enrichPostAuthor(mode, post) {
+function applyPostAuthor(post, user) {
+  if (!user) return post;
+  return {
+    ...post,
+    authorName: user.fullName || post.authorName,
+    authorUsername: user.username || post.authorUsername,
+    authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || post.authorPhotoUrl,
+    role: user.role || post.role,
+    verified: Boolean(user.verified || post.verified)
+  };
+}
+
+export async function enrichPostAuthor(mode, post) {
   const authorId = post?.firebaseUid || post?.authorId;
   if (!authorId) return post;
   try {
-    const user = await getUserById(mode, authorId);
-    if (!user) return post;
-    return {
-      ...post,
-      authorName: user.fullName || post.authorName,
-      authorUsername: user.username || post.authorUsername,
-      authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || post.authorPhotoUrl,
-      role: user.role || post.role,
-      verified: Boolean(user.verified || post.verified)
-    };
+    return applyPostAuthor(post, await getUserById(mode, authorId));
   } catch {
     return post;
   }
@@ -478,8 +481,9 @@ export async function getUserById(mode, userId, { fresh = false } = {}) {
       accountCreatedAtMillis: Number.isSafeInteger(raw.accountCreatedAtMillis) ? raw.accountCreatedAtMillis : null
     };
   })();
-  userProfileCache.set(key, { request, expiresAt: Date.now() + 30000 });
-  request.catch(() => {
+  const entry = { request, expiresAt: Date.now() + 30000, profile:null };
+  userProfileCache.set(key, entry);
+  request.then(profile => { entry.profile = profile; }, () => {
     if (userProfileCache.get(key)?.request === request) userProfileCache.delete(key);
   });
   return request;
@@ -557,12 +561,46 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
     limit(50)
   );
 
-  return onSnapshot(q, snap => {
+  let revision = 0;
+  let authorFrame = 0;
+  const stop = onSnapshot(q, snap => {
+    const version = ++revision;
+    cancelAnimationFrame(authorFrame);
+    authorFrame = 0;
+    const now = Date.now();
+    const readerId = auth?.currentUser?.uid || '';
     const rows = snap.docs
-      .map(row => normalizePost(row.data(), row.id))
-      .sort((a, b) => (timestampToDate(b.createdAt)?.getTime() || 0) - (timestampToDate(a.createdAt)?.getTime() || 0));
-    void enrichPostAuthors(mode, rows).then(callback).catch(() => callback(rows));
-  }, errorCallback);
+      .map(row => {
+        const post = { ...normalizePost(row.data(), row.id), authorPhotoUrl:'' };
+        const author = userProfileCache.get(`${mode}:${readerId}:${post.firebaseUid || post.authorId}`);
+        return author?.expiresAt > now ? applyPostAuthor(post, author.profile) : post;
+      })
+      .sort((a, b) => (timestampToDate(b.createdAt)?.getTime() || b.createdAtMillis || 0) -
+        (timestampToDate(a.createdAt)?.getTime() || a.createdAtMillis || 0));
+    const display = [...rows];
+    callback(rows);
+    rows.forEach((post, index) => {
+      void enrichPostAuthor(mode, post).then(next => {
+        if (version !== revision || (next.authorName === post.authorName && next.authorUsername === post.authorUsername &&
+          next.authorPhotoUrl === post.authorPhotoUrl && next.role === post.role && next.verified === post.verified)) return;
+        display[index] = next;
+        if (!authorFrame) authorFrame = requestAnimationFrame(() => {
+          authorFrame = 0;
+          if (version === revision) callback([...display]);
+        });
+      });
+    });
+  }, error => {
+    revision++;
+    cancelAnimationFrame(authorFrame);
+    authorFrame = 0;
+    errorCallback(error);
+  });
+  return () => {
+    revision++;
+    cancelAnimationFrame(authorFrame);
+    stop();
+  };
 }
 
 function subscribeFollowedAuthors(mode, userId, onChange, onError) {
@@ -803,21 +841,26 @@ export async function createPost(mode, user, profile, payload, { admin = false }
   return normalizePost(base, postRef.id);
 }
 
-export async function getPost(mode, postId, { requireServer = false } = {}) {
+export async function getPost(mode, postId, { requireServer = false, withAuthor = true } = {}) {
   if (mode === 'demo') {
     const post = demoPosts.find(row => String(row.id) === String(postId));
-    return post ? enrichPostAuthor(mode, normalizePost(post, postId)) : null;
+    if (!post) return null;
+    const row = normalizePost(post, postId);
+    return withAuthor ? enrichPostAuthor(mode, row) : row;
   }
   const reference = doc(db, C.posts, postId);
   const snap = await (requireServer ? getDocFromServer(reference) : getDoc(reference));
-  return snap.exists() ? enrichPostAuthor(mode, normalizePost(snap.data(), snap.id)) : null;
+  if (!snap.exists()) return null;
+  const row = normalizePost(snap.data(), snap.id);
+  return withAuthor ? enrichPostAuthor(mode, row) : { ...row, authorPhotoUrl:'' };
 }
 
-export function watchPostAvailability(postId, onUnavailable) {
+export function watchPostAvailability(postId, onUnavailable, visibility = null) {
   return onSnapshot(doc(db, C.posts, postId), { includeMetadataChanges: true }, snapshot => {
     if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
     const post = snapshot.data();
-    if (post?.status !== 'published' || post.hidden || !['public', 'followers'].includes(post.visibility)) {
+    if (post?.status !== 'published' || post.hidden || !['public', 'followers'].includes(post.visibility) ||
+      (visibility !== null && post.visibility !== visibility)) {
       onUnavailable();
     }
   }, onUnavailable);
