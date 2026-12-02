@@ -3,6 +3,9 @@ import { setInterfaceLanguage, languagePickerMarkup, preferredPostTranslationLan
   uiText, uiMarkup } from './interface-language.mjs?v=92';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
+import {groupFollowedConversations, offlineOwnerKey, offlinePosts, pinnedSearches, quoteExcerpt,
+  quotedDraft, reactionLabels, saveOfflinePost, searchPinKey, undoReplyMillis} from './services/community-enhancements.mjs';
+import {mountSharedFolders} from './shared-folders.mjs';
 import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, recentSearchEntries, updatedRecentSearches, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=98';
 import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies,
   translateCommunityText, recordMemberActivity, listAdminMemberActivity } from './services/community-write-service.js?v=92';
@@ -202,6 +205,7 @@ let savedRenderVersion = 0;
 const likeRequests = new Set();
 let likeWriteRevision = 0;
 const replyRequests = new Set();
+const undoableReplies = new Map();
 let adminCapability = false;
 let currentAdminReports = [];
 let profileRenderVersion = 0;
@@ -332,6 +336,13 @@ function postBodyMarkup(body, spoiler) {
 }
 
 let topicVisit;
+function weeklyPromptMarkup(prompt, topic) {
+  if (!prompt) return '';
+  return `<section class="social-feature-panel weekly-topic-prompt"><h2>${uiMarkup('Weekly prompt')}</h2>
+    ${communityLinkCard(prompt)}
+    ${adminCapability ? `<button type="button" class="social-secondary" data-remove-topic-prompt="${topic}">${uiMarkup('Remove prompt')}</button>` : ''}</section>`;
+}
+
 async function renderTopic(topic, next = false, retryFollowing = false) {
   if (!ownOption(topics, topic)) { go('home'); return; }
   const viewer = state.user;
@@ -350,6 +361,7 @@ async function renderTopic(topic, next = false, retryFollowing = false) {
       ${viewer ? `<button type="button" class="social-secondary" data-follow-topic="${topic}" ${visit.following == null ? 'disabled' : ''}>${visit.following ? 'Unfollow topic' : 'Follow topic'}</button>` : ''}
       ${viewer && state.mode === 'firebase' ? `<span data-topic-mute-control="${topic}">${topicMuteButton(topic)}</span>` : ''}
       ${visit.followError && !visit.busy ? `<p role="status">Couldn’t check whether you follow this topic.</p><button type="button" class="social-secondary" data-retry-topic-follow>Retry follow status</button>` : ''}
+      ${weeklyPromptMarkup(visit.prompt, topic)}
       <div class="social-feed-list">${entries.map(post => `<article class="panel"><div class="post-body"><strong>${escapeHTML(post.authorName)}</strong>${postBodyMarkup(post.body, post.spoiler)}<a href="#/post/${post.id}">${uiMarkup("Open conversation")}</a></div></article>`).join('')}</div>
       ${visit.error ? `<p role="status">Couldn’t load this topic.</p><button class="social-secondary" data-retry-topic>${uiMarkup("Retry")}</button>` : visit.busy ? `<p role="status">Loading posts…</p>` : !entries.length && !visit.page?.next ? `<p>${unanswered ? "No unanswered posts in this topic." : "No posts in this topic yet."}</p>` : ''}
       ${visit.page?.next && !visit.busy && !visit.error ? `<button class="social-secondary" data-load-topic>${uiMarkup("Load more")}</button>` : ''}`;
@@ -357,6 +369,12 @@ async function renderTopic(topic, next = false, retryFollowing = false) {
     else root.innerHTML = `<div class="public-feed"><main id="app-main" class="public-feed-main"><a href="#/home">${uiMarkup("Back to feed")}</a>${content}</main></div>`;
     if (viewer && topicPreferencesFailed) refreshTopicPreferenceControls();
   };
+  if (viewer && state.mode === 'firebase' && !unanswered && !visit.promptChecked) {
+    visit.promptChecked = true;
+    void socialAction(viewer.uid, 'topicPrompt', {topic}).then(({prompt}) => {
+      if (current() && prompt) { visit.prompt = prompt; render(); }
+    }).catch(() => {});
+  }
   if (visit.busy || (visit.page && !next && !visit.error && !retryFollowing)) { render(); return; }
   visit.busy = true;
   visit.error = false;
@@ -446,6 +464,13 @@ function refreshFeedViews() {
 async function handleAuthChange(user) {
   const previousUser = state.user;
   if (previousUser && previousUser.uid !== user?.uid) modalRoot.innerHTML = '';
+  if (previousUser?.uid !== user?.uid) for (const key of undoableReplies.keys()) cancelQueuedReply(key);
+  if (user?.uid || previousUser) {
+    try {
+      if (user?.uid) localStorage.setItem(offlineOwnerKey, user.uid);
+      else localStorage.removeItem(offlineOwnerKey);
+    } catch {}
+  }
   authStatusKnown = true;
   stopPosts?.();stopPosts=null;
   cancelAnimationFrame(feedDrawFrame);feedDrawFrame=0;
@@ -1227,6 +1252,7 @@ function drawSavedLibraryResults() {
   const actions = root.querySelector('[data-folder-actions]');
   if (actions) actions.hidden = !savedFolders.some(folder => folder.id === activeSavedFolder);
   if (posts.length) {
+    const downloaded = new Set(offlinePosts(localStorage, state.user?.uid).map(row => row.id));
     const open = new Set(Array.from(list.querySelectorAll('[data-bookmark-options][open]'), row => row.dataset.bookmarkOptions));
     list.innerHTML = posts.map(post => `<div class="saved-library-entry">${postCard(post)}${state.mode === 'firebase' ? `
       ${post._bookmarkNote ? `<div class="saved-private-note">${icon('lock',15)}<div><span class="sr-only">${uiMarkup('Private note')}</span><p>${escapeHTML(post._bookmarkNote)}</p></div></div>` : ''}
@@ -1234,6 +1260,7 @@ function drawSavedLibraryResults() {
         <summary>${uiMarkup('Bookmark options')}</summary>
         <div class="saved-bookmark-tools">
           <button type="button" class="social-secondary" data-bookmark-note="${escapeHTML(post.id)}">${uiMarkup(post._bookmarkNote ? 'Edit private note' : 'Add private note')}</button>
+          ${post.guestPublic && post.visibility === 'public' && !post.spoiler ? `<button type="button" class="social-secondary" data-offline-save="${escapeHTML(post.id)}" ${downloaded.has(post.id) ? 'disabled' : ''}>${uiMarkup(downloaded.has(post.id) ? 'Downloaded' : 'Download for offline reading')}</button>` : ''}
           ${folderPickerMarkup(post, savedFolders)}
         </div>
       </details>` : ''}</div>`).join('');
@@ -1278,7 +1305,10 @@ async function renderSavedCommunity() {
           </select></label>
           ${state.mode === 'firebase' ? `<button class="social-secondary saved-note-filter" type="button" data-saved-with-notes aria-pressed="${savedWithNotes}">${icon('edit',16)}${uiMarkup('With notes')}</button>` : ''}
         </div>
-        <div data-saved-folder-controls></div>
+        <div class="social-thread-tools">
+          ${state.mode === 'firebase' ? `<button type="button" class="social-secondary" data-shared-folders>${uiMarkup('Shared folders')}</button>` : ''}
+          <a class="social-secondary" href="./offline.html">${uiMarkup('Offline reading')}</a>
+        </div><div data-saved-folder-controls></div>
         <div class="social-feed-list" data-saved-results></div></section>`, {right:false});
     } else {
       const alerts = root.querySelector('.social-mobile-nav [data-route="notifications"]');
@@ -1317,6 +1347,18 @@ function openSavedFolderDialog(action) {
       <input class="input" name="name" maxlength="40" required value="${escapeHTML(action === 'folderRename' ? folder.name : '')}"></label>`}
     <p class="form-error" data-folder-error></p><button class="btn ${removing ? 'btn-danger' : 'btn-primary'}" type="submit">${removing ? uiMarkup("Delete folder") : uiMarkup("Save")}</button>
     </form></div></section></div>`;
+}
+
+function openSharedFolders() {
+  const viewer = state.user;
+  if (!viewer || state.mode !== 'firebase') return;
+  modalRoot.innerHTML = communityDialog(uiText('Shared folders'), '<div data-shared-panel><p role="status" data-shared-status></p><div data-shared-content></div></div>');
+  mountSharedFolders(modalRoot.querySelector('[data-shared-panel]'), async (action, data) => {
+    if (viewer !== state.user) throw new Error('Your account changed. Reopen this folder.');
+    const result = await socialAction(viewer.uid, action, data);
+    if (viewer !== state.user) throw new Error('Your account changed. Reopen this folder.');
+    return result;
+  }, () => savedLibrarySource);
 }
 
 function openBookmarkNote(postId) {
@@ -1394,6 +1436,78 @@ function openThreadReadingDialog(title, content) {
   modalRoot.append(dialog);
   dialog.showModal();
   return dialog;
+}
+
+function openQuoteSelection(replyId) {
+  const form = root.querySelector('[data-comment-form]');
+  if (!form || form.elements.content.readOnly || form.elements.content.disabled) return;
+  const postId = form.dataset.commentForm;
+  const reply = currentComments.find(row => row.id === replyId);
+  const source = replyId ? (isReplyTargetAvailable(reply) ? reply.content : '') :
+    root.querySelector('#conversation-post .post-body [data-post-text]')?.textContent;
+  if (!source) return;
+  const dialog = openThreadReadingDialog('Quote a sentence',
+    `<form class="form-grid" data-quote-sentence><label>${uiMarkup("Select text to quote")}<textarea class="textarea" readonly rows="5">${escapeHTML(source)}</textarea></label>
+    <button class="social-secondary" type="submit">${uiMarkup("Quote selection")}</button><p role="status"></p></form>`);
+  const selection = dialog.querySelector('textarea');
+  selection.focus();
+  selection.setSelectionRange(0, Math.min(source.match(/^[^.!?]+[.!?]/u)?.[0].length || source.length, 140));
+  dialog.querySelector('[data-quote-sentence]').addEventListener('submit', event => {
+    event.preventDefault();
+    const liveForm = root.querySelector('[data-comment-form]');
+    const field = liveForm?.elements.content;
+    const target = currentComments.find(row => row.id === replyId);
+    if (liveForm?.dataset.commentForm !== postId || !field || field.disabled || field.readOnly ||
+        (replyId && (!isReplyTargetAvailable(target) || target.content !== source))) { dialog.close(); return; }
+    const excerpt = quoteExcerpt(source, selection.selectionStart, selection.selectionEnd);
+    if (!excerpt) { dialog.querySelector('[role="status"]').textContent = uiText('Select some text first.'); return; }
+    const draft = quotedDraft(excerpt, field.value);
+    if (draft.length > 1000) { dialog.querySelector('[role="status"]').textContent = uiText('Keep your reply to 1,000 characters.'); return; }
+    replyTarget = replyId ? {postId, id:replyId} : null;
+    showReplyTarget(liveForm, replyId || null, target);
+    field.value = draft;
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    dialog.close();
+    field.focus();
+    field.setSelectionRange(draft.length, draft.length);
+  });
+}
+
+async function openReactionPicker(postId) {
+  const viewer = state.user;
+  if (!viewer || state.mode !== 'firebase') return;
+  modalRoot.innerHTML = communityDialog(uiText('Post reactions'),
+    '<div data-reaction-panel><p role="status" data-reaction-status></p><div class="social-thread-tools" data-reaction-choices></div></div>');
+  const panel = modalRoot.querySelector('[data-reaction-panel]');
+  const status = panel.querySelector('[data-reaction-status]');
+  const choices = panel.querySelector('[data-reaction-choices]');
+  let selected = null;
+  async function update(action, reaction) {
+    if (!panel.isConnected || state.user !== viewer || choices.getAttribute('aria-busy') === 'true') return;
+    choices.setAttribute('aria-busy', 'true');
+    status.textContent = '';
+    choices.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    try {
+      const result = await socialAction(viewer.uid, action, {postId, reaction:reaction ?? null});
+      if (!panel.isConnected || state.user !== viewer) return;
+      selected = result.selected;
+      choices.innerHTML = Object.entries(reactionLabels).map(([key, label]) =>
+        `<button type="button" class="social-secondary" data-reaction-choice="${key}" aria-pressed="${selected === key}">${uiMarkup(label)}${result.counts?.[key] ? ' · ' + formatCount(result.counts[key]) : ''}</button>`).join('');
+      if (reaction) choices.querySelector(`[data-reaction-choice="${reaction}"]`)?.focus();
+    } catch (error) {
+      status.textContent = humanError(error);
+      if (!choices.childElementCount) choices.innerHTML = `<button type="button" class="social-secondary" data-reaction-retry>${uiMarkup('Retry')}</button>`;
+    } finally {
+      choices.removeAttribute('aria-busy');
+      choices.querySelectorAll('button').forEach(button => { button.disabled = false; });
+    }
+  }
+  choices.addEventListener('click', event => {
+    const key = event.target.closest('[data-reaction-choice]')?.dataset.reactionChoice;
+    if (key) void update('reactToPost', key === selected ? null : key);
+    if (event.target.closest('[data-reaction-retry]')) void update('postReactions');
+  });
+  await update('postReactions');
 }
 
 function replyTargetPreview(id, reply, disabled, animate = false) {
@@ -1552,6 +1666,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
     const previousForm = visibleReplyForm() || replyFormBeforeLoad;
     const replyDraft = previousForm?.elements.content.value ?? loadDraft(localStorage, userId, postId);
     const pendingReply = replyRequests.has(`${userId}:${postId}`);
+    const waitingForUndo = undoableReplies.has(`${userId}:${postId}`);
     const openThreadOptions = root.querySelector('[data-conversation-options]')?.open;
     const openReplyOptions = new Set(Array.from(root.querySelectorAll('[data-reply-options][open]'),
       menu => menu.dataset.replyOptions));
@@ -1583,7 +1698,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
       <div class="public-conversation-label">${signalArtwork()}${icon(followersOnly ? 'lock' : guestVisible ? 'globe' : 'message', 15)} ${followersOnly ? uiMarkup("Followers only") : guestVisible ? uiMarkup("Public post") : uiMarkup("Original post")}</div>
       <article class="panel detail-card">
         <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)}${relativeTime(post.createdAt ?? post.createdAtMillis)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
-        <div class="post-body">${post.ama ? `<small>${uiMarkup("Ask me anything")}</small>` : ''}${post.seriesTitle ? `<small>${uiMarkup("Series · {0}", post.seriesTitle)}</small>` : ''}${heading && !post.spoiler ? `<h2>${escapeHTML(heading)}</h2>` : ''}${postBodyMarkup(post.spoiler && heading ? `${heading}\n\n${body}` : body || title, post.spoiler)}${topicLink(post.topic)}</div>
+        <div class="post-body">${post.ama ? `<small>${uiMarkup("Ask me anything")}</small>` : ''}${post.seriesTitle ? `<small>${uiMarkup("Series · {0}", post.seriesTitle)}</small>` : ''}${heading && !post.spoiler ? `<h2>${escapeHTML(heading)}</h2>` : ''}<div ${post.spoiler ? '' : 'data-post-text'}>${postBodyMarkup(post.spoiler && heading ? `${heading}\n\n${body}` : body || title, post.spoiler)}</div>${topicLink(post.topic)}</div>
         <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="${uiMarkup("Like post")}" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="${uiMarkup("Replies")}"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(repliesLoading ? post.commentCount : currentComments.length)}</span></button>${followersOnly ? '' : `<button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?uiMarkup("Saved"):uiMarkup("Save")}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>${uiMarkup("Share")}</button>`}</footer>
       </article></div>
       ${quote ? communityLinkCard(quote, uiText("Quoted post · {0}", quote.authorName)) : tools.context && post.quotedPostId ? `<p>${uiMarkup("Quoted post unavailable.")}</p>` : ''}
@@ -1593,6 +1708,10 @@ async function renderPostDetail(postId, focusReplyId = '') {
       <details class="social-options" data-conversation-options ${openThreadOptions ? 'open' : ''}><summary>${uiMarkup("Conversation options")}</summary>
       <div class="social-thread-tools">
         ${post.spoiler ? '' : `<button type="button" class="social-secondary" data-reading-view>${uiMarkup('Reading view')}</button>`}
+        ${!post.spoiler && audience !== 'closed' ? `<button type="button" class="social-secondary" data-quote-selection>${uiMarkup('Quote a sentence')}</button>` : ''}
+        ${state.mode === 'firebase' ? `<button type="button" class="social-secondary" data-post-reactions="${escapeHTML(postId)}">${uiMarkup('More reactions')}</button>` : ''}
+        ${adminCapability && guestVisible && audience !== 'closed' && ownOption(topics, post.topic) ?
+          `<button type="button" class="social-secondary" data-set-topic-prompt="${escapeHTML(postId)}" data-topic="${post.topic}">${uiMarkup('Set as weekly prompt')}</button>` : ''}
         <button type="button" class="social-secondary" data-find-replies>${uiMarkup('Find replies')}</button>
         ${guestVisible && !post.spoiler && state.mode === 'firebase' ? `<button type="button" class="social-secondary" data-translate-post="${escapeHTML(postId)}">${uiMarkup("Translate post")}</button>` : ''}
       </div>
@@ -1612,7 +1731,9 @@ async function renderPostDetail(postId, focusReplyId = '') {
         ${replyTargetPreview(targetId, replyAvailable ? target : null, pendingReply || audience === 'closed')}
         <textarea class="textarea" name="content" aria-label="${uiMarkup("Your reply")}" ${targetId ? 'aria-describedby="reply-target-label"' : ''} placeholder="${uiMarkup(guestVisible ? "Public reply" : "Write a reply")}" required maxlength="1000" ${audience === 'closed' ? 'disabled' : ''} ${pendingReply ? 'readonly' : ''}>${escapeHTML(replyDraft)}</textarea>
         <div class="social-mention-results" data-mention-results aria-label="${uiMarkup("Suggested people")}"></div>
-        <div class="social-reply-actions"><small>${guestVisible ? uiMarkup("Anyone can read your reply.") : ''}</small><button class="signal-primary" type="submit" ${audience === 'closed' || pendingReply || (targetId && !replyAvailable) ? 'disabled' : ''} data-replies-closed="${audience === 'closed'}"><span data-reply-send-label aria-live="polite">${uiMarkup(pendingReply ? 'Sending…' : 'Send')}</span> ${icon('send',17)}</button></div>
+        <div class="social-reply-actions"><small>${guestVisible ? uiMarkup("Anyone can read your reply.") : ''}</small>
+          <button type="button" class="social-secondary" data-undo-reply ${waitingForUndo ? '' : 'hidden'}>${uiMarkup('Undo reply')}</button>
+          <button class="signal-primary" type="submit" ${audience === 'closed' || pendingReply || (targetId && !replyAvailable) ? 'disabled' : ''} data-replies-closed="${audience === 'closed'}"><span data-reply-send-label aria-live="polite">${uiMarkup(waitingForUndo ? 'Ready to send…' : pendingReply ? 'Sending…' : 'Send')}</span> ${icon('send',17)}</button></div>
       </form></section>`;
     renderShell(content);
     const currentForm = visibleReplyForm();
@@ -1828,8 +1949,9 @@ function answerCard(answer, parent, shareable, canPin, pinned, liked, closed, tr
     ? `<button type="button" class="social-secondary" data-translate-reply="${answer.id}">${uiMarkup("Translate reply")}</button>` : '';
   const like = liked === undefined ? '' : `<button type="button" class="social-secondary" data-thread-action="like-reply" data-like-reply="${escapeHTML(answer.id)}" aria-pressed="${liked}">${uiMarkup(liked ? "Unlike" : "Like")} · ${formatCount(answer.likeCount || 0)}</button>`;
   const pin = canPin ? `<button type="button" class="social-secondary" data-thread-action="pin-reply" data-pin-reply="${pinned ? '' : escapeHTML(answer.id)}">${uiMarkup(pinned ? "Unpin reply" : "Pin reply")}</button>` : '';
+  const quote = closed ? '' : `<button type="button" class="social-secondary" data-quote-selection="${escapeHTML(answer.id)}">${uiMarkup('Quote a sentence')}</button>`;
   return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1">${pinned ? `<small>${uiMarkup("Pinned reply")}</small>` : ''}<header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt ?? answer.createdAtMillis)}</small></div></header>${context}<p>${formatCommunityText(answer.content || answer.text || '')}</p><div class="social-thread-tools">${closed ? '' : `<button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">${uiMarkup("Reply")}</button>`}${like}</div>
-    ${share || translate || pin ? `<details class="social-options" data-reply-options="${escapeHTML(answer.id)}" ${optionsOpen ? 'open' : ''}><summary>${uiMarkup("Reply options")}</summary><div class="social-thread-tools">${share}${translate}${pin}</div></details>` : ''}</article>`;
+    ${share || translate || pin || quote ? `<details class="social-options" data-reply-options="${escapeHTML(answer.id)}" ${optionsOpen ? 'open' : ''}><summary>${uiMarkup("Reply options")}</summary><div class="social-thread-tools">${share}${translate}${pin}${quote}</div></details>` : ''}</article>`;
 }
 
 async function refreshNotificationCenterData() {
@@ -1867,19 +1989,22 @@ function notification21Item(n) {
 
 async function renderNotifications() {
   const userId = state.user?.uid;
+  const conversations = routeParts()[1] === 'conversations';
   renderShell(`<div class="social-notifications"><h1>${uiMarkup("Notifications")}</h1><p class="social-subtle">Loading community activity…</p></div>`,{right:false});
   try {
-    const model = await refreshNotificationCenterData();
-    if (state.user?.uid !== userId || currentRoute() !== 'notifications') return;
+    const [model, result] = await Promise.all([refreshNotificationCenterData(),
+      conversations && state.mode === 'firebase' ? socialAction(userId, 'followedConversations') : null]);
+    if (state.user?.uid !== userId || currentRoute() !== 'notifications' ||
+        conversations !== (routeParts()[1] === 'conversations')) return;
     const activity = model.sections?.activity || [];
-    renderInbox(activity);
+    renderInbox(activity, conversations ? groupFollowedConversations(result?.posts || [], activity) : null);
   } catch (error) {
     console.error(error);
     if (state.user?.uid === userId && currentRoute() === 'notifications') renderShell(`<section class="social-empty"><h2>Notifications unavailable</h2><button class="social-secondary" type="button" data-inbox-retry>Retry inbox</button></section>`,{right:false});
   }
 }
 
-function renderInbox(activity) {
+function renderInbox(activity, conversations = null) {
   const unread = activity.filter(item => !item.read);
   const visible = unreadAlertsOnly ? unread : activity;
   const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>${uiMarkup("Notifications")}</h1></div>
@@ -1887,10 +2012,11 @@ function renderInbox(activity) {
         ${unread.length ? `<button class="signal-outline" type="button" data-notifications-mark-all>${uiMarkup("Mark all read")}</button>` : ''}
       </section>
       <div class="signal-segment" role="group" aria-label="${uiMarkup("Notification filter")}">
-        <button type="button" data-inbox-filter="all" aria-pressed="${!unreadAlertsOnly}">All (${activity.length})</button>
-        <button type="button" data-inbox-filter="unread" aria-pressed="${unreadAlertsOnly}">Unread (${unread.length})</button>
+        <button type="button" data-inbox-filter="all" aria-pressed="${!conversations && !unreadAlertsOnly}">All (${activity.length})</button>
+        <button type="button" data-inbox-filter="unread" aria-pressed="${!conversations && unreadAlertsOnly}">Unread (${unread.length})</button>
+        ${state.mode === 'firebase' ? `<a href="#/notifications/conversations" ${conversations ? 'aria-current="page"' : ''}>${uiMarkup('Conversations')}</a>` : ''}
       </div>
-      ${visible.length ? `<div class="social-notification-list">${visible.map(notification21Item).join('')}</div>`
+      ${conversations ? followedConversationsMarkup(conversations) : visible.length ? `<div class="social-notification-list">${visible.map(notification21Item).join('')}</div>`
       : `<div class="social-empty social-alert-empty"><div>${icon('bell',30)}</div><h2>${unreadAlertsOnly ? "No unread notifications" : "You’re all caught up"}</h2>
         ${unreadAlertsOnly && activity.length ? `<button class="social-secondary" type="button" data-inbox-filter="all">See all notifications</button>` : `<p>Replies and activity from your community will appear here.</p>`}</div>`}
     </section>`;
@@ -1994,6 +2120,20 @@ async function renderProfile(userId = '', activity = '') {
     </div>
   </section>`;
   renderShell(content,{right:false});
+}
+
+function followedConversationsMarkup(groups) {
+  if (!groups.length) return emptyState('comment', uiText('No followed conversations'),
+    uiText('Follow a conversation to find it here.'));
+  return `<div class="social-notification-list">${groups.map(group => {
+    const route = 'post/' + encodeURIComponent(group.postId);
+    const unread = group.oldest;
+    return `<button class="notification21-item ${unread ? 'unread' : 'read'}" type="button" ${unread ?
+      `data-notification="${escapeHTML(unread.id)}" data-notification-route="${escapeHTML(unread.route)}"` : `data-route="${route}"`}>
+      <span class="notification21-icon">${icon('comment',18)}</span><span class="notification21-copy">
+      <strong>${escapeHTML(group.authorName)}${group.count ? ' · ' + uiMarkup('{0} unread replies', group.count) : ''}</strong>
+      <p>${escapeHTML(group.text)}</p></span></button>`;
+  }).join('')}</div>`;
 }
 
 async function handleProfileFollow(button) {
@@ -2397,6 +2537,36 @@ function recentSearchMarkup() {
   </section>`;
 }
 
+function readSearchPins() {
+  return pinnedSearches(feedPreference(state.user?.uid, 'pinnedSearches', []));
+}
+
+function searchPinMarkup(query) {
+  const pins = readSearchPins();
+  if (query) {
+    const current = pinnedSearches([{query, mode:activeSearchMode, filters:postSearchFilters}])[0];
+    if (!current) return '';
+    const pinned = pins.some(item => searchPinKey(item) === searchPinKey(current));
+    return `<button type="button" class="social-secondary" data-toggle-search-pin aria-pressed="${pinned}">
+      ${uiMarkup(pinned ? 'Unpin search' : 'Pin search')}</button>`;
+  }
+  if (!pins.length) return '';
+  return `<section class="social-recent-searches" aria-labelledby="search-pins-heading">
+    <header><h2 id="search-pins-heading">${uiMarkup('Pinned searches')}</h2></header>
+    <ul>${pins.map(({query, mode, filters}, index) => {
+      const subtitle = [uiText(mode === 'people' ? 'People' : 'Posts'), filters.days ? uiText(filters.days === 7 ? 'Last 7 days' : 'Last 30 days') : '',
+        filters.author, filters.polls ? uiText('Polls only') : ''].filter(Boolean).join(' · ');
+      return `<li class="search-pin-row"><button type="button" data-run-search-pin="${index}">${icon('search',17)}
+        <span><strong>${escapeHTML(query)}</strong><small>${escapeHTML(subtitle)}</small></span>${icon('arrow-right',16)}</button>
+        <button type="button" data-remove-search-pin="${index}" aria-label="${uiMarkup('Unpin search')}">${icon('close',17)}</button></li>`;
+    }).join('')}</ul></section>`;
+}
+
+function refreshSearchPins() {
+  const panel = root.querySelector('[data-search-pins]');
+  if (panel) panel.innerHTML = searchPinMarkup(state.searchQuery);
+}
+
 function submitSearch(input, mode = activeSearchMode, remember = true) {
   const term = String(input || '').trim().slice(0, 120);
   activeSearchMode = chooseSearchMode(term, mode);
@@ -2436,6 +2606,7 @@ async function renderSearch(term = '', {force = false} = {}) {
       <label>Date <select class="select" name="days">${[[0,'Any time'],[7,'Last 7 days'],[30,'Last 30 days']].map(([value,label]) => `<option value="${value}" ${filters.days === value ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>
       <label><input type="checkbox" name="polls" ${filters.polls ? 'checked' : ''}> ${uiMarkup("Polls only")}</label>
       <button type="submit" class="social-secondary">Apply filters</button></form></details>` : ''}
+    <div data-search-pins>${searchPinMarkup(query)}</div>
     <div data-search-results>${hasSearch ? `<p class="social-subtle" role="status">${uiMarkup("Searching…")}</p>` : `<p class="social-subtle">${uiMarkup(searchHint)}</p>${recentSearchMarkup()}`}</div>
     </section>`,{right:false});
     if (focusedField) root.querySelector('[data-global-search-form] input')?.focus({preventScroll:true});
@@ -2826,6 +2997,33 @@ async function handleClick(event) {
   }
   const mention = event.target.closest('[data-select-mention]');
   if (mention) { insertMention(mention); return; }
+  const noteQuote = event.target.closest('[data-quote-selection]');
+  if (noteQuote) { openQuoteSelection(noteQuote.dataset.quoteSelection); return; }
+  const reactionMenu = event.target.closest('[data-post-reactions]');
+  if (reactionMenu) { void openReactionPicker(reactionMenu.dataset.postReactions); return; }
+  const promptButton = event.target.closest('[data-set-topic-prompt], [data-remove-topic-prompt]');
+  if (promptButton) {
+    const viewer = state.user;
+    if (!viewer || !adminCapability || promptButton.disabled) return;
+    const {setTopicPrompt, removeTopicPrompt, topic} = promptButton.dataset;
+    promptButton.disabled = true;
+    try {
+      const {prompt} = await socialAction(viewer.uid, 'topicPromptSet', {topic:topic || removeTopicPrompt, postId:setTopicPrompt || null});
+      if (viewer !== state.user) return;
+      toast(uiText(prompt ? 'Weekly prompt set.' : 'Weekly prompt removed.'));
+      if (removeTopicPrompt && currentRoute() === 'topic') {
+        topicVisit = null;
+        void renderTopic(removeTopicPrompt);
+      }
+    } catch (error) { toast(humanError(error), 'error'); }
+    finally { promptButton.disabled = false; }
+    return;
+  }
+  if (event.target.closest('[data-undo-reply]')) {
+    const form = root.querySelector('[data-comment-form]');
+    if (form) cancelQueuedReply(`${form.dataset.commentOwner}:${form.dataset.commentForm}`, true);
+    return;
+  }
   const tool = event.target.closest('[data-thread-action], [data-poll-vote]');
   if (tool) { await activeThreadTools?.update(tool, tool.dataset.threadAction || 'vote'); return; }
   const parent = event.target.closest('[data-focus-reply]');
@@ -2843,6 +3041,14 @@ async function handleClick(event) {
   }
   const folder = event.target.closest('[data-folder-manage]');
   if (folder) { openSavedFolderDialog(folder.dataset.folderManage); return; }
+  if (event.target.closest('[data-shared-folders]')) { openSharedFolders(); return; }
+  const offline = event.target.closest('[data-offline-save]');
+  if (offline) {
+    const post = savedLibrarySource.find(item => item.id === offline.dataset.offlineSave);
+    if (saveOfflinePost(localStorage, state.user?.uid, post)) drawSavedLibraryResults();
+    else toast(uiText('Couldn’t download this post.'), 'error');
+    return;
+  }
   const bookmarkNote = event.target.closest('[data-bookmark-note]');
   if (bookmarkNote) { openBookmarkNote(bookmarkNote.dataset.bookmarkNote); return; }
   if (event.target.closest('[data-retry-folders]')) { await renderSavedCommunity(); return; }
@@ -3035,6 +3241,29 @@ async function handleClick(event) {
     submitSearch(root.querySelector('[data-global-search-form] input')?.value, searchModeButton.dataset.searchMode, false);
     return;
   }
+  const searchPin = event.target.closest('[data-toggle-search-pin], [data-run-search-pin], [data-remove-search-pin]');
+  if (searchPin) {
+    const pins = readSearchPins();
+    if (searchPin.hasAttribute('data-run-search-pin')) {
+      const pin = pins[Number(searchPin.dataset.runSearchPin)];
+      if (pin) { postSearchFilters = pin.filters; submitSearch(pin.query, pin.mode); }
+      return;
+    }
+    if (searchPin.hasAttribute('data-remove-search-pin')) pins.splice(Number(searchPin.dataset.removeSearchPin), 1);
+    else {
+      const pin = pinnedSearches([{query:state.searchQuery, mode:activeSearchMode, filters:postSearchFilters}])[0];
+      if (!pin) return;
+      const index = pins.findIndex(item => searchPinKey(item) === searchPinKey(pin));
+      if (index >= 0) pins.splice(index, 1);
+      else if (pins.length < 8) pins.unshift(pin);
+      else { toast(uiText('You can pin up to eight searches.'), 'error'); return; }
+    }
+    if (!saveFeedPreference(state.user?.uid, 'pinnedSearches', pins)) { toast(uiText('Couldn’t save your search pins.'), 'error'); return; }
+    refreshSearchPins();
+    (root.querySelector('[data-toggle-search-pin], [data-run-search-pin]') ||
+      root.querySelector('[data-global-search-form] input'))?.focus();
+    return;
+  }
   const recentSearch = event.target.closest('[data-recent-search]');
   if (recentSearch) {
     const entry = searchHistory()[Number(recentSearch.dataset.recentSearch)];
@@ -3109,6 +3338,11 @@ async function handleClick(event) {
   const notificationFilter = event.target.closest('[data-inbox-filter]');
   if (notificationFilter) {
     const filter = notificationFilter.dataset.inboxFilter;
+    if (routeParts()[1] === 'conversations') {
+      unreadAlertsOnly = filter === 'unread';
+      go('notifications');
+      return;
+    }
     if (unreadAlertsOnly === (filter === 'unread')) return;
     unreadAlertsOnly = filter === 'unread';
     const activity = state.notifications.filter(item => item.category === 'activity');
@@ -3187,7 +3421,7 @@ async function handleSubmit(event) {
     return;
   }
   if (form.matches('[data-compose-form]')) { event.preventDefault(); await handleCompose(form); return; }
-  if (form.matches('[data-comment-form]')) { event.preventDefault(); await handleComment(form); return; }
+  if (form.matches('[data-comment-form]')) { event.preventDefault(); queueComment(form); return; }
   if (form.matches('[data-settings-preferences-form]')) { event.preventDefault(); await handleSettingsPreferencesSave(form); return; }
   if (form.matches('[data-profile-form]')) { event.preventDefault(); await handleProfileSave(form); return; }
   if (form.matches('[data-report-form]')) { event.preventDefault(); await handleReport(form); return; }
@@ -3410,34 +3644,72 @@ async function handleDeletePost(postId, button) {
     }
   });
 }
-async function handleComment(form) {
+function paintReplySendState(replyForm, pending) {
+  if (!replyForm) return;
+  const submit = replyForm.querySelector('button[type="submit"]');
+  const target = replyForm.dataset.replyTarget;
+  const closed = submit.dataset.repliesClosed === 'true';
+  const undo = undoableReplies.has(`${replyForm.dataset.commentOwner}:${replyForm.dataset.commentForm}`);
+  replyForm.querySelector('[data-undo-reply]').hidden = !undo;
+  replyForm.elements.content.readOnly = pending;
+  replyForm.querySelector('[data-clear-reply-target]').disabled = pending || closed;
+  submit.disabled = pending || closed || Boolean(target && !currentComments.some(row => row.id === target && isReplyTargetAvailable(row)));
+  submit.querySelector('[data-reply-send-label]').textContent = uiText(undo ? 'Ready to send…' : pending ? 'Sending…' : 'Send');
+}
+
+function cancelQueuedReply(key, focus = false) {
+  const pending = undoableReplies.get(key);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  undoableReplies.delete(key);
+  replyRequests.delete(key);
+  const form = root.querySelector('[data-comment-form]');
+  if (form?.dataset.commentForm === pending.postId && form.dataset.commentOwner === pending.owner) {
+    paintReplySendState(form, false);
+    if (focus) form.elements.content.focus();
+  }
+}
+
+function queueComment(form) {
+  const {user} = state;
+  const postId = form.dataset.commentForm;
+  const key = `${user?.uid}:${postId}`;
+  const text = form.elements.content.value.trim();
+  if (!user || !text || form.querySelector('[data-replies-closed]').disabled || replyRequests.has(key)) return;
+  if (hasOutsideLink(text) || text.length > 1000) { void handleComment(form); return; }
+  saveDraft(localStorage, user.uid, form.elements.content.value, postId);
+  const draft = {text, replyToId:form.dataset.replyTarget || null, guestPublic:form.dataset.guestPublic === 'true'};
+  const marker = {postId, owner:user.uid, timer:setTimeout(() => {
+    const live = root.querySelector('[data-comment-form]');
+    const sameForm = live?.dataset.commentForm === postId && live.dataset.commentOwner === user.uid;
+    cancelQueuedReply(key);
+    if (state.user === user) void handleComment(sameForm ? live : form, draft);
+  }, undoReplyMillis)};
+  undoableReplies.set(key, marker);
+  replyRequests.add(key);
+  paintReplySendState(form, true);
+  form.querySelector('[data-undo-reply]').focus();
+}
+
+async function handleComment(form, queuedDraft = null) {
   const { user, mode, profile } = state;
   const postId = form.dataset.commentForm;
   const field = form.elements.namedItem('content');
-  const text = field.value.trim();
+  const text = queuedDraft?.text ?? field.value.trim();
   if (!user || !text) return;
   if (hasOutsideLink(text)) { toast(linkError, 'error'); return; }
   if (text.length > 1000) { toast("Keep your reply to 1,000 characters.", 'error'); return; }
   const key = `${user.uid}:${postId}`;
   if (replyRequests.has(key)) return;
-  const replyToId = form.dataset.replyTarget || null;
-  if (replyToId && !currentComments.some(row => row.id === replyToId && isReplyTargetAvailable(row))) return;
+  const replyToId = queuedDraft ? queuedDraft.replyToId : form.dataset.replyTarget || null;
+  if (!queuedDraft && replyToId && !currentComments.some(row => row.id === replyToId && isReplyTargetAvailable(row))) return;
   replyRequests.add(key);
   const commentId = draftSubmissionId(localStorage, user.uid, text, postId, form.submissionAttempt, replyToId || '');
   form.submissionAttempt = { text, id: commentId, variant: replyToId || '' };
-  function showPending(replyForm, pending) {
-    if (!replyForm) return;
-    const submit = replyForm.querySelector('button[type="submit"]');
-    const target = replyForm.dataset.replyTarget;
-    const closed = submit.dataset.repliesClosed === 'true';
-    replyForm.elements.namedItem('content').readOnly = pending;
-    replyForm.querySelector('[data-clear-reply-target]').disabled = pending || closed;
-    submit.disabled = pending || closed || Boolean(target && !currentComments.some(row => row.id === target && isReplyTargetAvailable(row)));
-    submit.querySelector('[data-reply-send-label]').textContent = uiText(pending ? 'Sending…' : 'Send');
-  }
-  showPending(form, true);
+  paintReplySendState(form, true);
   try {
-    const result = await addComment(mode, user, profile, postId, text, { commentId, replyToId, guestPublic: form.dataset.guestPublic === 'true' });
+    const result = await addComment(mode, user, profile, postId, text, {commentId, replyToId,
+      guestPublic:queuedDraft?.guestPublic ?? form.dataset.guestPublic === 'true'});
     if (result?.status !== 'published') throw new Error('Your reply wasn’t published. You can edit your draft and try again.');
     finishDraftSubmission(localStorage, user.uid, commentId, postId);
     if (state.user?.uid !== user.uid) return;
@@ -3464,7 +3736,7 @@ async function handleComment(form) {
     replyRequests.delete(key);
     const currentForm = root.querySelector('[data-comment-form]');
     if (currentForm?.dataset.commentForm === postId && currentForm.dataset.commentOwner === user.uid) {
-      showPending(currentForm, false);
+      paintReplySendState(currentForm, false);
     }
   }
 }
