@@ -1,7 +1,7 @@
 import { uiMarkup } from './interface-language.mjs?v=92';
 import { escapeHTML } from './utils.js';
 import { socialAction } from './services/community-write-service.js?v=92';
-import { UNFILED_SAVED_FOLDER } from './services/text-first-workflow.mjs?v=87';
+import { UNFILED_SAVED_FOLDER } from './services/text-first-workflow.mjs?v=98';
 
 export function storedPollDraft(storage, uid, draft) {
   const key = `tefsen-poll-draft:${uid}`;

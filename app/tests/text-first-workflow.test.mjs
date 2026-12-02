@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   postLimits,validateTextPost,draftStorageKey,saveDraft,loadDraft,clearDraft,draftSubmissionId,finishDraftSubmission,
-  normalizeSearch,chooseSearchMode,rankPeople,filterPosts,communityPostTitle,savedLibraryPosts,UNFILED_SAVED_FOLDER
+  normalizeSearch,chooseSearchMode,recentSearchEntries,updatedRecentSearches,rankPeople,filterPosts,communityPostTitle,savedLibraryPosts,UNFILED_SAVED_FOLDER
 } from '../js/services/text-first-workflow.mjs';
 import {avatarCropRect} from '../js/services/avatar-crop-math.mjs';
 import {validatePhotoSource,MAX_PROFILE_SOURCE_BYTES} from '../js/services/profile-photo-policy.mjs';
@@ -11,6 +11,18 @@ function fakeStorage(){
   const map=new Map();
   return {setItem:(k,v)=>map.set(k,v),getItem:k=>map.get(k)??null,removeItem:k=>map.delete(k)};
 }
+test('recent searches keep six usable terms and remember each search category', () => {
+  assert.deepEqual(recentSearchEntries({query:'invalid'}), []);
+  const entries = recentSearchEntries([null, {query:'@', mode:'posts'}, {query:'Sofia  Lee', mode:'people'},
+    {query:'sofia lee', mode:'posts'}, {query:'invalid mode', mode:'invalid'}]);
+  const updated = updatedRecentSearches(entries, '  SOFIA Lee ', 'people');
+  assert.deepEqual(updated, [{query:'SOFIA Lee', mode:'people'}, {query:'sofia lee', mode:'posts'}]);
+  assert.deepEqual(updatedRecentSearches(updated, '@', 'people'), updated);
+  assert.deepEqual(updatedRecentSearches(updated, '@sofia', 'posts')[0], {query:'@sofia', mode:'people'});
+  const filled = Array.from({length:8}, (_, index) => ({query:`topic ${index}`, mode:'posts'}));
+  assert.deepEqual(updatedRecentSearches(filled, 'new topic', 'posts').map(row => row.query),
+    ['new topic', 'topic 0', 'topic 1', 'topic 2', 'topic 3', 'topic 4']);
+});
 test('free/paid/admin limits and text guards',()=>{
   assert.deepEqual(postLimits({subscribed:false}),{maxChars:300,dailyPosts:20});
   assert.deepEqual(postLimits({subscribed:true}),{maxChars:1000,dailyPosts:40});
@@ -37,6 +49,16 @@ test('saved search combines folder filters, author handles and post dates', () =
   assert.deepEqual(savedLibraryPosts(posts, folders, UNFILED_SAVED_FOLDER, '  weekend ', true).map(post => post.id), ['old-folder', 'loose']);
   assert.deepEqual(savedLibraryPosts(posts, folders, 'ideas', '@Maya', false).map(post => post.id), ['filed']);
   assert.deepEqual(savedLibraryPosts(posts, folders, null, '', false).map(post => post.id), ['loose', 'old-folder', 'filed']);
+});
+test('the saved notes filter combines with folder and text search', () => {
+  const folders = [{id:'ideas', name:'Ideas'}];
+  const posts = [
+    {id:'noted', _folderId:'ideas', _bookmarkNote:'Try on the weekend'},
+    {id:'blank', _folderId:'ideas', _bookmarkNote:'  ', content:'Weekend'},
+    {id:'elsewhere', _bookmarkNote:'Weekend reading'}
+  ];
+  assert.deepEqual(savedLibraryPosts(posts, folders, 'ideas', 'weekend', false, true).map(post => post.id), ['noted']);
+  assert.deepEqual(savedLibraryPosts(posts, folders, 'ideas', 'weekend', false).map(post => post.id), ['blank', 'noted']);
 });
 test('drafts remain private to their owning account and clear explicitly',()=>{
   const storage=fakeStorage();

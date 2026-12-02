@@ -3,13 +3,13 @@ import { setInterfaceLanguage, languagePickerMarkup, preferredPostTranslationLan
   uiText, uiMarkup } from './interface-language.mjs?v=92';
 import {mountAvatarCropper} from './services/avatar-cropper.js';
 import {validatePhotoSource} from './services/profile-photo-policy.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=87';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, recentSearchEntries, updatedRecentSearches, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=98';
 import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies,
   translateCommunityText, recordMemberActivity, listAdminMemberActivity } from './services/community-write-service.js?v=92';
 import {
   storedPollDraft, readPollEditor, readPollDraft, validatePollDraft, pollEditorMarkup, pollMarkup,
   foldersMarkup, folderPickerMarkup, queueMentionSuggestions, insertMention
-} from './social-controls.js?v=92';
+} from './social-controls.js?v=98';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
@@ -19,7 +19,7 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=94';
+} from './services/data-service.js?v=98';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
 import { buildNotificationCenterModel } from './services/notification-service.js?v=90';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
@@ -196,6 +196,7 @@ let savedFolders = [];
 let activeSavedFolder = null;
 let savedLibrarySource = [];
 let savedSearch = '';
+let savedWithNotes = false;
 let savedOldestFirst = false;
 let savedRenderVersion = 0;
 const likeRequests = new Set();
@@ -470,8 +471,11 @@ async function handleAuthChange(user) {
   privateFollowingLists = null;
   selectedFollowingList = '';
   postSearchFilters = { author: '', days: 0, polls: false };
+  activeSearchMode = 'people';
+  state.searchQuery = '';
   savedLibrarySource = [];
   savedSearch = '';
+  savedWithNotes = false;
   savedOldestFirst = false;
   savedRenderVersion++;
   currentUserSettings=readSettingsCache(user?.uid || 'guest');
@@ -725,6 +729,12 @@ function unreadBadgeMarkup() {
   return state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : '';
 }
 
+function refreshUnreadBadge(shell) {
+  const alerts = shell.querySelector('.social-dock [data-route="notifications"]');
+  alerts.querySelector('small')?.remove();
+  alerts.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
+}
+
 function renderShell(content, options = {}) {
   const route = currentRoute();
   const shellKey = JSON.stringify([state.user?.uid, location.hash, document.documentElement.lang]);
@@ -733,9 +743,7 @@ function renderShell(content, options = {}) {
     const region = existing.querySelector('.content-wrap');
     region.classList.toggle('wide', Boolean(options.wide));
     region.innerHTML = content;
-    const alerts = existing.querySelector('.social-dock [data-route="notifications"]');
-    alerts.querySelector('small')?.remove();
-    alerts.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
+    refreshUnreadBadge(existing);
     normalizeRenderedAccessibility(region);
     return;
   }
@@ -1212,16 +1220,28 @@ async function renderHome(switchFeed = false) {
 function drawSavedLibraryResults() {
   const list = root.querySelector('[data-saved-results]');
   if (!list) return;
-  const posts = savedLibraryPosts(savedLibrarySource, savedFolders, activeSavedFolder, savedSearch, savedOldestFirst);
+  const posts = savedLibraryPosts(savedLibrarySource, savedFolders, activeSavedFolder, savedSearch, savedOldestFirst, savedWithNotes);
   const count = root.querySelector('[data-saved-count]');
-  count.textContent = `${posts.length} ${posts.length === 1 ? 'bookmark' : 'bookmarks'}`;
+  count.textContent = uiText(posts.length === 1 ? '1 bookmark' : '{0} bookmarks', posts.length);
+  root.querySelector('[data-saved-with-notes]')?.setAttribute('aria-pressed', String(savedWithNotes));
   const actions = root.querySelector('[data-folder-actions]');
   if (actions) actions.hidden = !savedFolders.some(folder => folder.id === activeSavedFolder);
   if (posts.length) {
-    list.innerHTML = posts.map(post => `<div>${postCard(post)}${folderPickerMarkup(post, savedFolders)}${state.mode === 'firebase' ?
-      `<div class="social-thread-tools">${post._bookmarkNote ? `<small>${escapeHTML(post._bookmarkNote)}</small>` : ''}<button type="button" class="social-secondary" data-bookmark-note="${escapeHTML(post.id)}">${post._bookmarkNote ? "Edit private note" : "Add private note"}</button></div>` : ''}</div>`).join('');
+    const open = new Set(Array.from(list.querySelectorAll('[data-bookmark-options][open]'), row => row.dataset.bookmarkOptions));
+    list.innerHTML = posts.map(post => `<div class="saved-library-entry">${postCard(post)}${state.mode === 'firebase' ? `
+      ${post._bookmarkNote ? `<div class="saved-private-note">${icon('lock',15)}<div><span class="sr-only">${uiMarkup('Private note')}</span><p>${escapeHTML(post._bookmarkNote)}</p></div></div>` : ''}
+      <details data-bookmark-options="${escapeHTML(post.id)}" class="social-options saved-bookmark-options" ${open.has(post.id) ? 'open' : ''}>
+        <summary>${uiMarkup('Bookmark options')}</summary>
+        <div class="saved-bookmark-tools">
+          <button type="button" class="social-secondary" data-bookmark-note="${escapeHTML(post.id)}">${uiMarkup(post._bookmarkNote ? 'Edit private note' : 'Add private note')}</button>
+          ${folderPickerMarkup(post, savedFolders)}
+        </div>
+      </details>` : ''}</div>`).join('');
   } else if (savedSearch.trim()) {
     list.innerHTML = emptyState('search', uiText("No matching posts"), "Try another keyword, name, or @username.");
+  } else if (savedWithNotes) {
+    list.innerHTML = emptyState('bookmark', uiText('No saved posts with notes'), uiText('Add a private note from Bookmark options.')) +
+      `<button type="button" class="social-secondary" data-clear-saved-notes>${uiMarkup('Clear notes filter')}</button>`;
   } else if (activeSavedFolder === UNFILED_SAVED_FOLDER) {
     list.innerHTML = emptyState('bookmark', "No unfiled posts", "New bookmarks appear here until you move them to a folder.");
   } else if (activeSavedFolder) {
@@ -1236,42 +1256,47 @@ async function renderSavedCommunity() {
   const viewer = state.user.uid;
   const version = ++savedRenderVersion;
   const isCurrent = () => savedRenderVersion === version && state.user?.uid === viewer && currentRoute() === 'saved';
-  if (root.querySelector('[data-saved-library]')?.dataset.savedLibrary !== viewer) {
+  const language = document.documentElement.lang;
+  const library = () => root.querySelector('[data-saved-library]');
+  if (library()?.dataset.savedLibrary !== viewer) {
     renderShell(`<div class="social-section-heading"><h1>${uiMarkup("Saved posts")}</h1></div><section class="social-empty">Loading saved posts…</section>`, {right:false});
   }
   try {
-    const [loaded, folders] = await Promise.all([
-      getSavedCommunityPosts(state.mode, viewer, [...state.posts, ...(followingFeed?.posts || [])]),
-      state.mode === 'firebase' ? socialAction(viewer, 'folderList').catch(() => null) : null
-    ]);
+    const foldersRequest = state.mode === 'firebase' ? socialAction(viewer, 'folderList').catch(() => null) : Promise.resolve(null);
+    const loaded = await getSavedCommunityPosts(state.mode, viewer, [...state.posts, ...(followingFeed?.posts || [])]);
     if (!isCurrent()) return;
     reactionState.saved=new Set(loaded.savedIds||[]);
-    savedFolders = folders?.folders || [];
     savedLibrarySource = loaded.posts || [];
-    if (!folders || (activeSavedFolder !== UNFILED_SAVED_FOLDER && !savedFolders.some(folder => folder.id === activeSavedFolder))) {
-      activeSavedFolder = null;
-    }
-    const controls = folders ? foldersMarkup(savedFolders, activeSavedFolder) : state.mode === 'firebase'
-      ? `<button class="social-secondary" type="button" data-retry-folders>Retry loading folders</button>` : '';
-    if (!root.querySelector('[data-saved-library]')) {
-      renderShell(`${demoBanner()}<section class="social-saved" data-saved-library="${escapeHTML(viewer)}">
-        <div class="social-section-heading"><h1>${uiMarkup("Saved posts")}</h1></div>${profileTabs('saved')}
-        <div class="social-folder-controls">
-          <label>${uiMarkup("Search your library")} <input class="input" type="search" data-saved-search value="${escapeHTML(savedSearch)}" placeholder="Post text, name, or note"></label>
+    if (!library() || library().dataset.libraryLanguage !== language) {
+      renderShell(`${demoBanner()}<section class="social-saved" data-saved-library="${escapeHTML(viewer)}" data-library-language="${escapeHTML(language)}">
+        <div class="social-section-heading saved-library-heading"><h1>${uiMarkup("Saved posts")}</h1><span class="saved-library-count" data-saved-count role="status"></span></div>${profileTabs('saved')}
+        <div class="social-folder-controls saved-library-filters">
+          <label>${uiMarkup("Search your library")} <input class="input" type="search" data-saved-search value="${escapeHTML(savedSearch)}" placeholder="${uiMarkup('Post text, name, or note')}"></label>
           <label>${uiMarkup("Sort by")} <select class="select" data-saved-sort>
             <option value="newest" ${savedOldestFirst ? '' : 'selected'}>${uiMarkup("Newest posts")}</option>
             <option value="oldest" ${savedOldestFirst ? 'selected' : ''}>${uiMarkup("Oldest posts")}</option>
           </select></label>
+          ${state.mode === 'firebase' ? `<button class="social-secondary saved-note-filter" type="button" data-saved-with-notes aria-pressed="${savedWithNotes}">${icon('edit',16)}${uiMarkup('With notes')}</button>` : ''}
         </div>
-        <div data-saved-folder-controls></div><p class="social-subtle" data-saved-count role="status"></p>
+        <div data-saved-folder-controls></div>
         <div class="social-feed-list" data-saved-results></div></section>`, {right:false});
     } else {
       const alerts = root.querySelector('.social-mobile-nav [data-route="notifications"]');
       alerts?.querySelector('small')?.remove();
       alerts?.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
     }
-    root.querySelector('[data-saved-folder-controls]').innerHTML = controls;
     drawSavedLibraryResults();
+    const result = await foldersRequest;
+    if (!isCurrent()) return;
+    if (Array.isArray(result?.folders)) {
+      savedFolders = result.folders;
+      if (activeSavedFolder !== UNFILED_SAVED_FOLDER && !savedFolders.some(folder => folder.id === activeSavedFolder)) activeSavedFolder = null;
+      root.querySelector('[data-saved-folder-controls]').innerHTML = foldersMarkup(savedFolders, activeSavedFolder);
+      drawSavedLibraryResults();
+    } else if (state.mode === 'firebase') {
+      root.querySelector('[data-saved-folder-controls]').innerHTML =
+        `<button class="social-secondary" type="button" data-retry-folders>Retry loading folders</button>`;
+    }
   } catch(error) {
     console.error(error);
     if (isCurrent()) {
@@ -1298,10 +1323,10 @@ function openBookmarkNote(postId) {
   const post = savedLibrarySource.find(row => row.id === postId);
   if (!post) return;
   modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop><section class="modal">
-    <header class="modal-head"><h2>Private bookmark note</h2><button type="button" class="close-btn" data-close-modal aria-label="${uiMarkup("Close")}">${icon('close',19)}</button></header>
+    <header class="modal-head"><h2>${uiMarkup('Private note')}</h2><button type="button" class="close-btn" data-close-modal aria-label="${uiMarkup("Close")}">${icon('close',19)}</button></header>
     <form class="form-grid modal-body" data-bookmark-form="${escapeHTML(postId)}">
-      <label>Your note <textarea class="textarea" name="note" maxlength="300">${escapeHTML(post._bookmarkNote || '')}</textarea></label>
-      <p class="form-error" role="status"></p><button class="btn btn-primary" type="submit">Save note</button>
+      <label>${uiMarkup('Your note')} <textarea class="textarea" name="note" maxlength="300">${escapeHTML(post._bookmarkNote || '')}</textarea></label>
+      <p class="form-error" role="status"></p><button class="btn btn-primary" type="submit">${uiMarkup('Save')}</button>
     </form></section></div>`;
 }
 
@@ -2353,33 +2378,80 @@ async function renderAdminActivity(filter, { append = false, refresh = false } =
 }
 
 let postSearchFilters = { author: '', days: 0, polls: false };
+let currentSearchKey = '';
 
-async function renderSearch(term = '') {
-  const query=String(term||'').trim().slice(0,120);
-  state.searchQuery=query;
-  activeSearchMode=chooseSearchMode(query,activeSearchMode);
-  const generation=++activeSearchGeneration;
-  const postMode = activeSearchMode === 'posts';
+function searchHistory() {
+  return recentSearchEntries(feedPreference(state.user?.uid, 'recentSearches', []));
+}
+
+function recentSearchMarkup() {
+  const entries = searchHistory();
+  if (!entries.length) return '';
+  return `<section class="social-recent-searches" aria-labelledby="social-recent-search-heading">
+    <header><h2 id="social-recent-search-heading">${uiMarkup("Recent searches")}</h2>
+      <button class="social-secondary" type="button" data-clear-search-history>${uiMarkup("Clear search history")}</button></header>
+    <ul>${entries.map(({query, mode}, index) => `<li><button type="button" data-recent-search="${index}">
+      ${icon(mode === 'people' ? 'user' : 'search', 17)}
+      <span>${escapeHTML(query)}</span><small>${uiMarkup(mode === 'people' ? "People" : "Posts")}</small>${icon('arrow-right', 16)}
+    </button></li>`).join('')}</ul>
+  </section>`;
+}
+
+function submitSearch(input, mode = activeSearchMode, remember = true) {
+  const term = String(input || '').trim().slice(0, 120);
+  activeSearchMode = chooseSearchMode(term, mode);
+  if (term && remember) saveFeedPreference(state.user?.uid, 'recentSearches', updatedRecentSearches(searchHistory(), term, activeSearchMode));
+  const path = term ? `search/${encodeURIComponent(term)}` : 'search';
+  if (location.hash === `#/${path}`) void renderSearch(term, {force:remember});
+  else go(path);
+}
+
+async function renderSearch(term = '', {force = false} = {}) {
+  const query = String(term || '').trim().slice(0, 120);
+  state.searchQuery = query;
+  activeSearchMode = chooseSearchMode(query, activeSearchMode);
+  const viewer = state.user;
+  const mode = activeSearchMode;
+  const postMode = mode === 'posts';
   const filters = postSearchFilters;
   const hasFilters = postMode && Boolean(filters.author || filters.days || filters.polls);
-  const surface=(content='')=>`${demoBanner()}<section class="social-search"><div class="social-section-heading"><h1>${uiMarkup("Search")}</h1></div>
-    <form class="social-search-form" data-global-search-form><input class="input" type="search" name="q" value="${escapeHTML(query)}" maxlength="120" placeholder="${uiMarkup("Search public posts and people…")}" aria-label="${uiMarkup("Search public posts and people")}" autocomplete="off"><button class="social-secondary" type="submit">${uiMarkup("Search")}</button></form>
+  const hash = location.hash;
+  const searchKey = JSON.stringify([viewer?.uid, hash, query, mode, document.documentElement.lang, postMode ? filters : null]);
+  const searchHint = postMode ? "Find public posts by keyword." : "Find members by name or @username.";
+  const hasSearch = Boolean(query || hasFilters);
+  let results = currentSearchKey === searchKey ? root.querySelector('[data-search-results]') : null;
+  if (results) {
+    refreshUnreadBadge(root);
+    if (!force && (!hasSearch || results.getAttribute('aria-busy') === 'true')) return;
+  } else {
+    const focusedField = document.activeElement.matches('[data-global-search-form] input');
+    const focusedCategory = document.activeElement.matches('[data-search-mode]');
+    renderShell(`${demoBanner()}<section class="social-search"><div class="social-section-heading"><h1>${uiMarkup("Search")}</h1></div>
+    <form class="social-search-form" data-global-search-form><input class="input" type="search" name="q" value="${escapeHTML(query)}" maxlength="120" placeholder="${uiMarkup(postMode ? "Search posts" : "Name or @username")}" aria-label="${uiMarkup("Search public posts and people")}" autocomplete="off"><button class="social-secondary" type="submit">${uiMarkup("Search")}</button></form>
     <div class="social-search-tabs" role="group" aria-label="${uiMarkup("Search category")}">
-      <button type="button" data-search-mode="people" class="${activeSearchMode==='people'?'active':''}" aria-pressed="${activeSearchMode==='people'}">${uiMarkup("People")}</button>
-      <button type="button" data-search-mode="posts" class="${activeSearchMode==='posts'?'active':''}" aria-pressed="${activeSearchMode==='posts'}">${uiMarkup("Posts")}</button>
+      <button type="button" data-search-mode="people" class="${!postMode?'active':''}" aria-pressed="${!postMode}">${uiMarkup("People")}</button>
+      <button type="button" data-search-mode="posts" class="${postMode?'active':''}" aria-pressed="${postMode}">${uiMarkup("Posts")}</button>
     </div>${postMode ? `<details class="social-feature-panel" ${hasFilters ? 'open' : ''}><summary>Post filters</summary><form class="form-grid" data-post-filters>
       <label>Author <input class="input" name="author" maxlength="80" value="${escapeHTML(filters.author)}" placeholder="${uiMarkup("Name or @username")}"></label>
       <label>Date <select class="select" name="days">${[[0,'Any time'],[7,'Last 7 days'],[30,'Last 30 days']].map(([value,label]) => `<option value="${value}" ${filters.days === value ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>
       <label><input type="checkbox" name="polls" ${filters.polls ? 'checked' : ''}> ${uiMarkup("Polls only")}</label>
-      <button type="submit" class="social-secondary">Apply filters</button></form></details>` : ''}${content}</section>`;
-  const searchHint = activeSearchMode === 'people' ? 'Find members by name or @username.' : 'Find public posts by keyword.';
-  renderShell(surface(query || hasFilters ? `<p class="social-subtle" role="status">${uiMarkup("Searching…")}</p>` : `<p class="social-subtle">${searchHint}</p>`),{right:false});
-  if(!query && !hasFilters)return;
+      <button type="submit" class="social-secondary">Apply filters</button></form></details>` : ''}
+    <div data-search-results>${hasSearch ? `<p class="social-subtle" role="status">${uiMarkup("Searching…")}</p>` : `<p class="social-subtle">${uiMarkup(searchHint)}</p>${recentSearchMarkup()}`}</div>
+    </section>`,{right:false});
+    if (focusedField) root.querySelector('[data-global-search-form] input')?.focus({preventScroll:true});
+    if (focusedCategory) root.querySelector('[data-search-mode][aria-pressed="true"]')?.focus({preventScroll:true});
+    results = root.querySelector('[data-search-results]');
+    currentSearchKey = searchKey;
+  }
+  if (!hasSearch) return;
+  const generation = ++activeSearchGeneration;
+  results.setAttribute('aria-busy', 'true');
+  const current = () => generation === activeSearchGeneration && viewer === state.user && location.hash === hash && results.isConnected;
   try {
-    const loaded=query ? await searchAll(state.mode,query.replace(/^@/,'')) : {};
-    if(generation!==activeSearchGeneration || currentRoute()!=='search')return;
-    const people=rankPeople(loaded.users||[],query).slice(0,50);
-    const candidates = mergeSearchPublicPosts(state.posts, loaded.posts);
+    const loaded = query ? await searchAll(state.mode, query.replace(/^@/, ''), mode) : {};
+    if (!current()) return;
+    const people = postMode ? [] : rankPeople(loaded.users || [], query).slice(0, 50);
+    const candidates = postMode ? mergeSearchPublicPosts(state.posts, loaded.posts) : [];
     const cutoff = Date.now() - filters.days * 86_400_000;
     const author = filters.author.toLowerCase().replace(/^@/, '');
     const posts = (query ? filterPosts(candidates, query) : candidates).filter(post => {
@@ -2387,13 +2459,15 @@ async function renderSearch(term = '') {
       return (!author || [post.authorName, post.authorUsername].some(value => String(value || '').toLowerCase().includes(author))) &&
         (!filters.days || time >= cutoff) && (!filters.polls || Array.isArray(post.poll?.options));
     }).slice(0,50);
-    const result=activeSearchMode==='people'
+    const result=!postMode
       ? (people.length? `<div class="social-people">${people.map(p=>`<button class="social-person-row" data-route="profile/${encodeURIComponent(p.uid||p.id||'')}" type="button">${avatar(p,'sm')}<span><strong>${escapeHTML(p.fullName||p.displayName||'Tefsen member')}</strong><small>${escapeHTML(p.username?'@'+p.username:'Public profile')}</small></span>${icon('chevron-right',19)}</button>`).join('')}</div>` : `<div class="social-empty"><h2>No matching people in this search window</h2><p>Try a different name or username.</p></div>`)
       : (posts.length? `<div class="social-feed-list">${posts.map(postCard).join('')}</div>` : `<div class="social-empty"><h2>No matching public posts</h2><p>Try a different keyword.</p></div>`);
-    renderShell(surface(`<p class="social-subtle">Showing a limited set of public results.</p>`+result),{right:false});
-  }catch(error){
-    if(generation!==activeSearchGeneration || currentRoute()!=='search')return;
-    renderShell(surface(`<p class="social-subtle" role="alert">Search could not load. Try again.</p><button class="social-secondary" type="button" data-search-retry>${uiMarkup("Retry")}</button>`),{right:false});
+    results.innerHTML = `<p class="social-subtle">Showing a limited set of public results.</p>${result}`;
+  } catch {
+    if (!current()) return;
+    results.innerHTML = `<p class="social-subtle" role="alert">Search could not load. Try again.</p><button class="social-secondary" type="button" data-search-retry>${uiMarkup("Retry")}</button>`;
+  } finally {
+    if (current()) results.removeAttribute('aria-busy');
   }
 }
 const RETIRED_ROUTES = new Set([
@@ -2654,6 +2728,13 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  const savedNotes = event.target.closest('[data-saved-with-notes], [data-clear-saved-notes]');
+  if (savedNotes && currentRoute() === 'saved') {
+    savedWithNotes = savedNotes.hasAttribute('data-saved-with-notes') && !savedWithNotes;
+    drawSavedLibraryResults();
+    if (savedNotes.hasAttribute('data-clear-saved-notes')) root.querySelector('[data-saved-with-notes]')?.focus();
+    return;
+  }
   const topicSummary = event.target.closest('.home-topics > summary');
   if (topicSummary) {
     const details = topicSummary.parentElement;
@@ -2950,8 +3031,24 @@ async function handleClick(event) {
   if (event.target.closest('[data-close-modal]')) { modalRoot.querySelector('[data-profile-form]')?.__avatarCrop?.dispose?.(); modalRoot.innerHTML=''; return; }
   if (event.target.matches('[data-modal-backdrop]')) { modalRoot.querySelector('[data-profile-form]')?.__avatarCrop?.dispose?.(); modalRoot.innerHTML=''; return; }
   const searchModeButton=event.target.closest('[data-search-mode]');
-  if(searchModeButton){activeSearchMode=searchModeButton.dataset.searchMode==='posts'?'posts':'people';renderSearch(state.searchQuery);return;}
-  if(event.target.closest('[data-search-retry]')){renderSearch(state.searchQuery);return;}
+  if (searchModeButton) {
+    submitSearch(root.querySelector('[data-global-search-form] input')?.value, searchModeButton.dataset.searchMode, false);
+    return;
+  }
+  const recentSearch = event.target.closest('[data-recent-search]');
+  if (recentSearch) {
+    const entry = searchHistory()[Number(recentSearch.dataset.recentSearch)];
+    if (entry) submitSearch(entry.query, entry.mode);
+    return;
+  }
+  if (event.target.closest('[data-clear-search-history]')) {
+    if (saveFeedPreference(state.user?.uid, 'recentSearches', [])) {
+      root.querySelector('[data-global-search-form] input')?.focus();
+      root.querySelector('.social-recent-searches')?.remove();
+    }
+    return;
+  }
+  if (event.target.closest('[data-search-retry]')) { void renderSearch(state.searchQuery, {force:true}); return; }
   const tab = event.target.closest('[data-feed-tab]');
   if (tab) { if(state.activeFeedTab!==tab.dataset.feedTab){state.activeFeedTab=tab.dataset.feedTab;renderHome(true);} return; }
   const adminModeration = event.target.closest('[data-admin-moderation-action]');
@@ -3080,7 +3177,7 @@ async function handleSubmit(event) {
   if (form.matches('[data-bookmark-form]')) { event.preventDefault(); await saveBookmarkNote(form); return; }
   if (form.matches('[data-auth-form]')) { event.preventDefault(); await handleAuthForm(form); return; }
   if (form.matches('[data-recovery-form]')) { event.preventDefault(); await handleForgot(form); return; }
-  if (form.matches('[data-global-search-form]')) { event.preventDefault(); const term = new FormData(form).get('q')?.trim(); if (term) go(`search/${encodeURIComponent(term)}`); return; }
+  if (form.matches('[data-global-search-form]')) { event.preventDefault(); submitSearch(new FormData(form).get('q')); return; }
   if (form.matches('[data-post-filters]')) {
     event.preventDefault();
     const values = new FormData(form);
@@ -3306,6 +3403,7 @@ async function handleDeletePost(postId, button) {
       toast("Post deleted successfully.", 'success');
       const [route, param] = routeParts();
       if (route === 'post' && param === postId) go('profile');
+      else if (route === 'search') void renderSearch(state.searchQuery, {force:true});
       else renderRoute();
     } catch (error) {
       toast(humanError(error), 'error');

@@ -108,6 +108,24 @@ export function chooseSearchMode(query, mode = 'people') {
     : mode === 'posts' ? 'posts' : 'people';
 }
 
+export function recentSearchEntries(value) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(entry => {
+    const query = typeof entry?.query === 'string' ? entry.query.trim().slice(0, 120) : '';
+    return normalizeSearch(query) && ['people', 'posts'].includes(entry.mode)
+      ? [{query, mode:chooseSearchMode(query, entry.mode)}] : [];
+  }).slice(0, 6);
+}
+
+export function updatedRecentSearches(entries, input, selectedMode) {
+  const query = String(input || '').trim().slice(0, 120);
+  const mode = chooseSearchMode(query, selectedMode);
+  const previous = recentSearchEntries(entries);
+  const key = normalizeSearch(query);
+  if (!key) return previous;
+  return [{query, mode}, ...previous.filter(row => row.mode !== mode || normalizeSearch(row.query) !== key)].slice(0, 6);
+}
+
 export function rankPeople(rows,query) {
   const term=normalizeSearch(query);
   if (!term) return [];
@@ -138,12 +156,13 @@ export function filterPosts(rows, query) {
 
 export const UNFILED_SAVED_FOLDER = '.';
 
-export function savedLibraryPosts(posts, folders, selected, query, oldestFirst) {
+export function savedLibraryPosts(posts, folders, selected, query, oldestFirst, withNotes = false) {
   const term = normalizeSearch(query);
   const folderIds = new Set(folders.map(folder => folder.id));
   const matches = posts.filter(post => {
     if (selected === UNFILED_SAVED_FOLDER && folderIds.has(post._folderId)) return false;
     if (selected && selected !== UNFILED_SAVED_FOLDER && post._folderId !== selected) return false;
+    if (withNotes && (typeof post._bookmarkNote !== 'string' || !post._bookmarkNote.trim())) return false;
     return !term || [post.title, post.content, post.authorName, post.authorUsername, post._bookmarkNote]
       .some(value => normalizeSearch(value).includes(term));
   });

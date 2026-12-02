@@ -1278,7 +1278,7 @@ export async function markNotificationRead(mode, userId, notification = {}) {
 }
 
 
-export async function searchAll(mode, term) {
+export async function searchAll(mode, term, category = null) {
   const qText = String(term || '').trim().toLowerCase();
   if (!qText) {
     return {
@@ -1308,8 +1308,8 @@ export async function searchAll(mode, term) {
   }
 
   const [usersSnap, postsSnap] = await Promise.all([
-    getDocs(query(collection(db, C.publicProfiles), limit(SEARCH_USER_SCAN_LIMIT + 1))),
-    getDocs(query(
+    category === 'posts' ? null : getDocs(query(collection(db, C.publicProfiles), limit(SEARCH_USER_SCAN_LIMIT + 1))),
+    category === 'people' ? null : getDocs(query(
       collection(db, C.posts),
       where('status', '==', 'published'),
       where('visibility', '==', 'public'),
@@ -1317,8 +1317,8 @@ export async function searchAll(mode, term) {
     ))
   ]);
 
-  const userDocs = usersSnap.docs.slice(0, SEARCH_USER_SCAN_LIMIT);
-  const postDocs = postsSnap.docs.slice(0, SEARCH_POST_SCAN_LIMIT);
+  const userDocs = usersSnap?.docs.slice(0, SEARCH_USER_SCAN_LIMIT) || [];
+  const postDocs = postsSnap?.docs.slice(0, SEARCH_POST_SCAN_LIMIT) || [];
 
   const users = userDocs
     .map(row => projectPublicUser(row.data(), row.id));
@@ -1334,12 +1334,12 @@ export async function searchAll(mode, term) {
       people:{
         scanned:userDocs.length,
         limit:SEARCH_USER_SCAN_LIMIT,
-        complete:usersSnap.docs.length <= SEARCH_USER_SCAN_LIMIT
+        complete:!usersSnap || usersSnap.docs.length <= SEARCH_USER_SCAN_LIMIT
       },
       community:{
         scanned:postDocs.length,
         limit:SEARCH_POST_SCAN_LIMIT,
-        complete:postsSnap.docs.length <= SEARCH_POST_SCAN_LIMIT
+        complete:!postsSnap || postsSnap.docs.length <= SEARCH_POST_SCAN_LIMIT
       }
     }
   };
