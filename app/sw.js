@@ -1,14 +1,14 @@
-const CACHE = 'tefsen-web-shell-v99';
+const CACHE = 'tefsen-web-shell-v100';
 
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './offline.html', './css/offline.css', './js/offline-reading.mjs',
   './js/services/community-enhancements.mjs', './js/shared-folders.mjs',
-  './css/app.css', './css/premium.css', './css/premium-v2.css', './css/social-cleanup.css', './css/admin.css', './css/v2.css', './css/v3-polish.css', './css/v4-profile.css', './css/v25-settings.css', './css/v27-moderation.css', './css/v28-recognition.css', './css/light-theme.css', './css/stage1-safe.css', './css/text-first.css?v=83',
-  './js/app.js?v=99', './js/interface-language.mjs?v=92',
+  './css/app.css', './css/premium.css', './css/premium-v2.css', './css/social-cleanup.css', './css/admin.css', './css/v2.css', './css/v3-polish.css', './css/v4-profile.css', './css/v25-settings.css', './css/v27-moderation.css', './css/v28-recognition.css', './css/light-theme.css', './css/stage1-safe.css', './css/text-first.css?v=100',
+  './js/app.js?v=100', './js/interface-language.mjs?v=92',
   './locales/es.json', './locales/fr.json', './locales/pt.json', './locales/de.json', './js/social-controls.js?v=98', './js/services/text-first-workflow.mjs?v=98', './js/services/profile-photo-callable.js', './js/services/profile-photo-policy.mjs', './js/services/avatar-cropper.js', './js/services/avatar-crop-math.mjs', './js/stage1-safe.js', './js/config/schema.js?v=82', './js/firebase-client.js', './js/store.js', './js/utils.js',
   './js/services/auth-service.js?v=82', './js/services/account-bootstrap-service.js', './js/services/privacy-request-service.js', './js/services/data-service.js?v=98', './js/services/following-feed.mjs', './js/services/demo-data.js',
   './js/services/public-profile-service.js', './js/services/success-story-service.js', './js/services/journey-story-service.js', './js/services/notification-service.js?v=90', './js/services/notification-state-service.js', './js/services/settings-service.js?v=90', './js/services/app-check-readiness-service.js', './js/services/moderation-model.js', './js/services/moderation-service.js?v=82',
-  './css/community-appearance.css?v=99', './js/public-feed-view.js?v=92', './js/signal-design.js',
+  './css/community-appearance.css?v=100', './js/public-feed-view.js?v=92', './js/signal-design.js',
   './js/services/public-feed-service.js?v=90', './js/services/public-feed-model.mjs?v=88', './js/services/community-write-service.js?v=92', './js/services/community-options.mjs?v=87',
   './assets/tefsen-launcher.png'
 ];
