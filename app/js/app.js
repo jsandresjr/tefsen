@@ -797,7 +797,7 @@ function renderShell(content, options = {}) {
           <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="${uiMarkup("Alerts")}" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>${uiMarkup("Alerts")}</span>${unreadBadgeMarkup()}</button>
           <button class="${showProfileActive ? 'active' : ''}" type="button" data-route="profile" aria-label="${uiMarkup("Profile")}" ${showProfileActive ? 'aria-current="page"' : ''}>${icon('user',22)}<span>${uiMarkup("Profile")}</span></button>
         </div>
-        <button class="social-dock-post" type="button" data-action="compose" aria-label="${uiMarkup("Create post")}">${icon('plus',18)}<span>${uiMarkup("Post")}</span></button>
+        <button class="social-dock-post" type="button" data-action="compose" aria-label="${uiMarkup("Create post")}"><span class="social-dock-add" aria-hidden="true">${icon('plus',18)}</span><span>${uiMarkup("Post")}</span></button>
       </nav>
     </div>
     ${state.ui.profileMenu ? renderProfileDropdown() : ''}`;
@@ -1144,7 +1144,6 @@ function postCard(post) {
       <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-pressed="${liked}" aria-label="${uiMarkup("Like post")}">${icon('heart',21)}<span class="action-count">${formatCount(post.likeCount)}</span></button>
       <button class="action-btn" data-route="post/${encodeURIComponent(post.id)}" aria-label="${uiMarkup("Read replies")}">${icon('comment',20)}<span class="action-count">${formatCount(post.commentCount)}</span></button>
       <button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${saved ? uiMarkup("Remove saved post") : uiMarkup("Save post")}">${icon('bookmark',21)}</button>
-      ${followersOnly ? '' : `<button class="action-btn" data-share="${escapeHTML(post.id)}" aria-label="Share post">${icon('share',21)}</button>`}
     </footer>
   </article>`;
 }
@@ -1152,7 +1151,7 @@ function homeTopicsMarkup(followed, open) {
   const followedIds = new Set(followed.filter(id => ownOption(topics, id)));
   const links = ids => ids.map(id => `<a href="#/topic/${id}" data-home-topic="${id}">${uiMarkup(topics[id])}</a>`).join('');
   return `<details class="home-topics" ${open ? 'open' : ''}>
-    <summary>${icon('compass',18)} <span>${uiMarkup('Topics')}</span><span class="home-topics-chevron" aria-hidden="true"></span></summary>
+    <summary><span>${uiMarkup('Topics')}</span><span class="home-topics-chevron" aria-hidden="true"></span></summary>
     <div class="home-topics-panel">
       ${followedIds.size ? `<p>${uiMarkup('Followed topics')}</p><div class="home-topic-links">${links([...followedIds])}</div>` : ''}
       <div class="home-topic-links">${links(Object.keys(topics).filter(id => !followedIds.has(id)))}</div>
@@ -1213,17 +1212,15 @@ async function renderHome(switchFeed = false) {
     cards = `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">${uiMarkup("Write a post")}</button></section>`;
   }
   const content = `${demoBanner()}
-    <div class="social-feed-tabs" role="group" aria-label="${uiMarkup("Feed selection")}" data-selected-feed="${following ? 'following' : 'recent'}">
-      <span class="home-feed-indicator" aria-hidden="true"></span>
-      <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">${uiMarkup("Public feed")}</button>
-      <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">${uiMarkup("Following")}</button>
+    <div class="home-toolbar">
+      <div class="social-feed-tabs" role="group" aria-label="${uiMarkup("Feed selection")}" data-selected-feed="${following ? 'following' : 'recent'}">
+        <span class="home-feed-indicator" aria-hidden="true"></span>
+        <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">${uiMarkup("Public feed")}</button>
+        <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">${uiMarkup("Following")}</button>
+      </div>
+      ${homeTopicsMarkup(visibleFollowedTopics, topicsControl?.open)}
     </div>
     ${following && state.mode === 'firebase' ? `<div class="social-thread-tools">${privateFollowingLists?.length ? `<label>Show <select class="select" data-following-list-filter><option value="">${uiMarkup("All following")}</option>${privateFollowingLists.map(list => `<option value="${escapeHTML(list.id)}" ${list.id === selectedFollowingList ? 'selected' : ''}>${escapeHTML(list.name)}</option>`).join('')}</select></label>` : ''}<button type="button" class="social-secondary" data-following-lists>${uiMarkup("Manage lists")}</button></div>` : ''}
-    ${following ? '' : `<button class="home-write" type="button" data-action="compose">
-      <span aria-hidden="true">${avatar(state.profile,'sm')}</span>
-      <span class="home-write-label">${uiMarkup('Share a thought…')}</span>
-      <span class="home-write-icon">${icon('edit',18)}</span>
-    </button>${homeTopicsMarkup(visibleFollowedTopics, topicsControl?.open)}`}
     ${following && followingFeed?.partial ? `<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>` : ''}
     <div class="social-feed-list" aria-live="polite">${cards}</div>`;
   renderShell(content,{right:false});
@@ -1237,8 +1234,9 @@ async function renderHome(switchFeed = false) {
     tabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
     if (switchFeed && !currentUserSettings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const indicator = tabs.querySelector('.home-feed-indicator');
-      indicator.animate?.([{transform:`translateX(${following ? '0%' : '100%'})`},
-        {transform:`translateX(${following ? '100%' : '0%'})`}], {duration:165, easing:'ease-out'});
+      const offset = getComputedStyle(tabs).direction === 'rtl' ? '-100%' : '100%';
+      indicator.animate?.([{transform:`translateX(${following ? '0%' : offset})`},
+        {transform:`translateX(${following ? offset : '0%'})`}], {duration:165, easing:'ease-out'});
     }
   }
 }
@@ -1693,14 +1691,25 @@ async function renderPostDetail(postId, focusReplyId = '') {
     const targetId = replyTarget?.postId === postId ? replyTarget.id : null;
     const target = targetId ? replyIndex.get(targetId) : null;
     const replyAvailable = isReplyTargetAvailable(target);
-    const content = `<div class="social-conversation-header"><button type="button" class="public-icon" data-back aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button><h1>${uiMarkup("Conversation")}</h1><button type="button" class="public-icon" data-jump-replies aria-label="${uiMarkup("Jump to replies")}">${icon('comment',21)}</button></div>
-      <div class="signal-panel public-conversation" id="conversation-post" tabindex="-1">
-      <div class="public-conversation-label">${signalArtwork()}${icon(followersOnly ? 'lock' : guestVisible ? 'globe' : 'message', 15)} ${followersOnly ? uiMarkup("Followers only") : guestVisible ? uiMarkup("Public post") : uiMarkup("Original post")}</div>
-      <article class="panel detail-card">
-        <header class="post-head"><button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button><div class="post-head-main"><button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(post.authorId || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button><small>${rolePill(post.role)}${relativeTime(post.createdAt ?? post.createdAtMillis)}</small></div><button class="post-menu" data-post-menu="${escapeHTML(post.id)}">${icon('more',20)}</button></header>
+    const unreadReply = firstUnread();
+    const content = `<section class="social-conversation"><div class="social-conversation-header"><button type="button" class="public-icon" data-back aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button><h1>${uiMarkup("Conversation")}</h1><button type="button" class="public-icon" data-jump-replies aria-label="${uiMarkup("Jump to replies")}">${icon('comment',21)}</button></div>
+      <article class="panel detail-card" id="conversation-post" tabindex="-1">
+        <header class="post-head">
+          <button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(author || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
+          <div class="post-head-main">
+            <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(author || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button>
+            <small>${followersOnly ? uiMarkup("Followers only") + ' · ' : guestVisible ? uiMarkup("Public post") + ' · ' : ''}${relativeTime(post.createdAt ?? post.createdAtMillis)}</small>
+          </div>
+          <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="${uiMarkup("Post options")}">${icon('more',20)}</button>
+        </header>
         <div class="post-body">${post.ama ? `<small>${uiMarkup("Ask me anything")}</small>` : ''}${post.seriesTitle ? `<small>${uiMarkup("Series · {0}", post.seriesTitle)}</small>` : ''}${heading && !post.spoiler ? `<h2>${escapeHTML(heading)}</h2>` : ''}<div ${post.spoiler ? '' : 'data-post-text'}>${postBodyMarkup(post.spoiler && heading ? `${heading}\n\n${body}` : body || title, post.spoiler)}</div>${topicLink(post.topic)}</div>
-        <footer class="post-actions"><button class="action-btn like ${liked?'active':''}" data-like="${escapeHTML(post.id)}" aria-label="${uiMarkup("Like post")}" aria-pressed="${liked}"><span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button><button class="action-btn" aria-label="${uiMarkup("Replies")}"><span class="action-icon">${icon('comment',17)}</span><span class="action-count">${formatCount(repliesLoading ? post.commentCount : currentComments.length)}</span></button>${followersOnly ? '' : `<button class="action-btn ${saved?'active':''}" data-save="${escapeHTML(post.id)}"><span>${icon('bookmark',17)}</span>${saved?uiMarkup("Saved"):uiMarkup("Save")}</button><button class="action-btn" data-share="${escapeHTML(post.id)}"><span>${icon('share',17)}</span>${uiMarkup("Share")}</button>`}</footer>
-      </article></div>
+        <footer class="post-actions">
+          <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-label="${uiMarkup("Like post")}" aria-pressed="${liked}"><span class="action-icon">${icon('heart',19)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button>
+          <button class="action-btn" type="button" data-jump-replies aria-label="${uiMarkup("Jump to replies")}">${icon('comment',19)}<span class="action-count">${formatCount(repliesLoading ? post.commentCount : currentComments.length)}</span></button>
+          ${followersOnly ? '' : `<button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${uiMarkup(saved ? "Remove saved post" : "Save post")}">${icon('bookmark',19)}</button>
+          <button class="action-btn" data-share="${escapeHTML(post.id)}" aria-label="${uiMarkup("Share post")}">${icon('share',19)}</button>`}
+        </footer>
+      </article>
       ${quote ? communityLinkCard(quote, uiText("Quoted post · {0}", quote.authorName)) : tools.context && post.quotedPostId ? `<p>${uiMarkup("Quoted post unavailable.")}</p>` : ''}
       ${link && !post.spoiler && link.postId !== quote?.postId ? communityLinkCard(link, uiText("Tefsen link · {0}", link.authorName)) : ''}
       ${seriesNavigationMarkup(tools.context)}${otherPosts.length ? `<details><summary>${uiMarkup("More from this series")}</summary>${otherPosts.map(row => communityLinkCard(row)).join('')}</details>` : ''}
@@ -1723,18 +1732,25 @@ async function renderPostDetail(postId, focusReplyId = '') {
       ${tools.error ? `<p role="status">${escapeHTML(tools.error)}</p>${!tools.thread ? `<button type="button" class="social-secondary" data-thread-action="retry">Retry conversation tools</button>` : ''}` : ''}
       </details>
       <div class="answers-head" id="conversation-replies" tabindex="-1"><h2>${guestVisible ? uiMarkup("Public replies") : uiMarkup("Replies")}</h2><span class="social-reply-count" aria-label="${uiMarkup("{0} replies", currentComments.length)}">${currentComments.length}</span><button type="button" class="public-icon conversation-return" data-back-to-post aria-label="${uiMarkup('Back to post')}">${icon('arrow-right',19)}</button></div>
-      ${firstUnread() ? `<button type="button" class="social-secondary" data-jump-unread>${uiMarkup("Jump to unread replies")}</button>` : ''}
+      ${unreadReply || replies.length > 1 ? `<div class="social-thread-tools conversation-reply-tools">
+      ${unreadReply ? `<button type="button" class="social-secondary" data-jump-unread>${uiMarkup("Jump to unread replies")}</button>` : ''}
       ${replies.length > 1 ? `<label>${uiMarkup("Sort replies")} <select class="select" data-reply-sort>${Object.entries(replyOrders).map(([value,label]) => `<option value="${value}" ${value === tools.replySort ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>` : ''}
+      </div>` : ''}
       <div class="social-reply-list">${replies.length ? replies.map(answer => answerCard(answer, replyIndex.get(answer.replyToId), guestVisible && validPublicEntryId(postId), own && Boolean(tools.thread), answer.id === pinnedReplyId, tools.likes?.has(answer.id), audience === 'closed', guestVisible && !post.spoiler && state.mode === 'firebase', openReplyOptions.has(answer.id))).join('') : repliesLoading ? `<p class="social-subtle" role="status">${uiMarkup("Checking for replies…")}</p>` : repliesFailed ? `<p class="social-subtle">${uiMarkup("Couldn’t load replies.")}</p><button type="button" class="social-secondary" data-retry-replies>${uiMarkup("Try again")}</button>` : emptyState('comment',uiText("No replies yet"),uiText("Be the first to reply."))}</div>
       ${audience === 'closed' ? `<p class="social-subtle">${uiMarkup("Replies are closed.")}</p>` : audience === 'following' ? `<p class="social-subtle">${uiMarkup("The author allows replies from people they follow.")}</p>` : ''}
       <section class="panel answer-form"><form data-comment-form="${escapeHTML(post.id)}" data-comment-owner="${escapeHTML(userId)}" data-guest-public="${guestVisible}" data-reply-target="${escapeHTML(targetId || '')}">
         ${replyTargetPreview(targetId, replyAvailable ? target : null, pendingReply || audience === 'closed')}
-        <textarea class="textarea" name="content" aria-label="${uiMarkup("Your reply")}" ${targetId ? 'aria-describedby="reply-target-label"' : ''} placeholder="${uiMarkup(guestVisible ? "Public reply" : "Write a reply")}" required maxlength="1000" ${audience === 'closed' ? 'disabled' : ''} ${pendingReply ? 'readonly' : ''}>${escapeHTML(replyDraft)}</textarea>
+        <div class="conversation-reply-input">
+          <textarea class="textarea" name="content" aria-label="${uiMarkup("Your reply")}" ${targetId ? 'aria-describedby="reply-target-label"' : ''} placeholder="${uiMarkup(guestVisible ? "Public reply" : "Write a reply")}" required maxlength="1000" ${audience === 'closed' ? 'disabled' : ''} ${pendingReply ? 'readonly' : ''}>${escapeHTML(replyDraft)}</textarea>
+          <button class="signal-primary" type="submit" ${audience === 'closed' || pendingReply || (targetId && !replyAvailable) ? 'disabled' : ''} data-replies-closed="${audience === 'closed'}"><span class="sr-only">${uiMarkup("Send")}</span> ${icon('send',19)}</button>
+        </div>
         <div class="social-mention-results" data-mention-results aria-label="${uiMarkup("Suggested people")}"></div>
-        <div class="social-reply-actions"><small>${guestVisible ? uiMarkup("Anyone can read your reply.") : ''}</small>
+        <div class="social-reply-actions">
+          ${guestVisible ? `<small>${uiMarkup("Anyone can read your reply.")}</small>` : ''}
+          <small data-reply-send-label aria-live="polite">${waitingForUndo ? uiMarkup('Ready to send…') : pendingReply ? uiMarkup('Sending…') : ''}</small>
           <button type="button" class="social-secondary" data-undo-reply ${waitingForUndo ? '' : 'hidden'}>${uiMarkup('Undo reply')}</button>
-          <button class="signal-primary" type="submit" ${audience === 'closed' || pendingReply || (targetId && !replyAvailable) ? 'disabled' : ''} data-replies-closed="${audience === 'closed'}"><span data-reply-send-label aria-live="polite">${uiMarkup(waitingForUndo ? 'Ready to send…' : pendingReply ? 'Sending…' : 'Send')}</span> ${icon('send',17)}</button></div>
-      </form></section>`;
+        </div>
+      </form></section></section>`;
     renderShell(content);
     const currentForm = visibleReplyForm();
     if (currentForm && previousForm?.submissionAttempt) currentForm.submissionAttempt = previousForm.submissionAttempt;
@@ -1950,8 +1966,18 @@ function answerCard(answer, parent, shareable, canPin, pinned, liked, closed, tr
   const like = liked === undefined ? '' : `<button type="button" class="social-secondary" data-thread-action="like-reply" data-like-reply="${escapeHTML(answer.id)}" aria-pressed="${liked}">${uiMarkup(liked ? "Unlike" : "Like")} · ${formatCount(answer.likeCount || 0)}</button>`;
   const pin = canPin ? `<button type="button" class="social-secondary" data-thread-action="pin-reply" data-pin-reply="${pinned ? '' : escapeHTML(answer.id)}">${uiMarkup(pinned ? "Unpin reply" : "Pin reply")}</button>` : '';
   const quote = closed ? '' : `<button type="button" class="social-secondary" data-quote-selection="${escapeHTML(answer.id)}">${uiMarkup('Quote a sentence')}</button>`;
-  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1">${pinned ? `<small>${uiMarkup("Pinned reply")}</small>` : ''}<header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${rolePill(answer.role || answer.authorRole)}${relativeTime(answer.createdAt ?? answer.createdAtMillis)}</small></div></header>${context}<p>${formatCommunityText(answer.content || answer.text || '')}</p><div class="social-thread-tools">${closed ? '' : `<button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">${uiMarkup("Reply")}</button>`}${like}</div>
-    ${share || translate || pin || quote ? `<details class="social-options" data-reply-options="${escapeHTML(answer.id)}" ${optionsOpen ? 'open' : ''}><summary>${uiMarkup("Reply options")}</summary><div class="social-thread-tools">${share}${translate}${pin}${quote}</div></details>` : ''}</article>`;
+  return `<article class="panel answer-card" id="reply-${escapeHTML(answer.id)}" tabindex="-1">
+    ${pinned ? `<small class="reply-pinned">${uiMarkup("Pinned reply")}</small>` : ''}
+    <header class="post-head">${avatarHtml}<div class="post-head-main">${nameHtml}<small>${relativeTime(answer.createdAt ?? answer.createdAtMillis)}</small></div>
+      ${share || translate || pin || quote ? `<details class="social-options reply-options" data-reply-options="${escapeHTML(answer.id)}" ${optionsOpen ? 'open' : ''}>
+        <summary aria-label="${uiMarkup("Reply options")}">${icon('more',20)}</summary>
+        <div class="reply-menu-panel">${share}${translate}${pin}${quote}</div>
+      </details>` : ''}
+    </header>
+    <div class="reply-content">${context}<p>${formatCommunityText(answer.content || answer.text || '')}</p>
+      <div class="conversation-reply-actions">${closed ? '' : `<button type="button" class="social-secondary" data-pick-reply="${escapeHTML(answer.id)}">${uiMarkup("Reply")}</button>`}${like}</div>
+    </div>
+  </article>`;
 }
 
 async function refreshNotificationCenterData() {
@@ -3654,7 +3680,7 @@ function paintReplySendState(replyForm, pending) {
   replyForm.elements.content.readOnly = pending;
   replyForm.querySelector('[data-clear-reply-target]').disabled = pending || closed;
   submit.disabled = pending || closed || Boolean(target && !currentComments.some(row => row.id === target && isReplyTargetAvailable(row)));
-  submit.querySelector('[data-reply-send-label]').textContent = uiText(undo ? 'Ready to send…' : pending ? 'Sending…' : 'Send');
+  replyForm.querySelector('[data-reply-send-label]').textContent = undo ? uiText('Ready to send…') : pending ? uiText('Sending…') : '';
 }
 
 function cancelQueuedReply(key, focus = false) {
