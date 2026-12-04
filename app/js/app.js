@@ -48,7 +48,7 @@ const root = document.getElementById('app-root');
 const modalRoot = document.getElementById('modal-root');
 const skipLink = document.querySelector('.skip-link');
 const guestFeed = createPublicFeedView(root);
-const DIALOG_FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const DIALOG_FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
 let modalReturnFocus = null;
 let modalActive = false;
 let modalHeadingCounter = 0;
@@ -80,7 +80,11 @@ function normalizeRenderedAccessibility(scope) {
 function dialogFocusableElements(dialog = currentDialog()) {
   if (!dialog) return [];
   return [...dialog.querySelectorAll(DIALOG_FOCUSABLE_SELECTOR)]
-    .filter(element => !element.hidden && element.getAttribute('aria-hidden') !== 'true');
+    .filter(element => {
+      if (element.closest('[hidden], [aria-hidden="true"]') || !element.getClientRects().length) return false;
+      const closed = element.closest('details:not([open])');
+      return !closed || element === closed.querySelector('summary');
+    });
 }
 
 function normalizeDialogAccessibility(dialog) {
@@ -2780,35 +2784,75 @@ function openComposer(loadedCopy = null) {
   const options = loadedCopy?.options || feedPreference(uid, 'draftOptions', {});
   modalRoot.innerHTML=`<div class="modal-backdrop social-compose-backdrop" data-modal-backdrop><section class="modal social-compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
     <form data-compose-form>
-    <header class="modal-head"><button class="close-btn" type="button" data-close-modal aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button><h2 id="compose-title" tabindex="-1" autofocus>${uiMarkup("New post")}</h2><button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>${uiMarkup("Post")}</button></header>
-    <div class="modal-body form-grid">
-    <div class="signal-panel social-compose-audience">${signalArtwork()}${avatar(state.profile,'sm')}<span><strong>${escapeHTML(state.profile?.fullName || 'Posting profile')}</strong>${state.profile?.username ? `<small>@${escapeHTML(state.profile.username.replace(/^@+/, ''))}</small>` : ''}</span><span role="img" aria-label="${uiMarkup("Public feed")}">${icon('globe',19)}</span></div>
-    <div class="form-error" data-compose-error role="status"></div>
-    <div class="signal-segment" role="group" aria-label="${uiMarkup("Post editor view")}"><button type="button" data-compose-tab="write" aria-pressed="true">${uiMarkup("Write")}</button><button type="button" data-compose-tab="preview" aria-pressed="false">${uiMarkup("Preview")}</button></div>
-    <div class="social-compose-field"><label for="social-compose-text">${uiMarkup("Your post")}</label><textarea class="textarea social-compose-text" id="social-compose-text" name="content" maxlength="${limits.maxChars}" required placeholder="${uiMarkup("An idea, a lesson, or news worth sharing…")}">${escapeHTML(draft)}</textarea>
-    <div class="social-mention-results" data-mention-results aria-label="${uiMarkup("Suggested people")}"></div></div>
-    ${options.quotedPostId ? `<div data-quote-draft>${uiMarkup("Quoting a Tefsen post")} <button type="button" class="social-secondary" data-remove-quote>${uiMarkup("Remove quote")}</button></div>` : ''}
-    <details class="social-options" data-post-options><summary>${uiMarkup("Post options")}</summary>
-    <div class="form-grid">
-      <small>${uiMarkup("Use **bold**, > quote, or - list.")}</small>
-      <label>${uiMarkup("Topic")} <select class="select" name="topic"><option value="">${uiMarkup("No topic")}</option>${Object.entries(topics).map(([id,label]) => `<option value="${id}" ${options.topic === id ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>
-      <label>${uiMarkup("Who can reply")} <select class="select" name="replyAudience">${Object.entries(replyAudiences).map(([id,label]) => `<option value="${id}" ${options.replyAudience === id ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>
-      <label>${uiMarkup("Spoiler label")} <input class="input" name="spoiler" maxlength="60" value="${escapeHTML(options.spoiler)}" placeholder="Optional, e.g. Match result"></label>
-      <label>${uiMarkup("Series name")} <input class="input" name="seriesTitle" maxlength="60" value="${escapeHTML(options.seriesTitle)}" placeholder="${uiMarkup("Optional")}"></label>
-      <label><input type="checkbox" name="ama" ${options.ama ? 'checked' : ''}> ${uiMarkup("Ask me anything")}</label>
-      ${state.mode === 'firebase' ? `<label>${uiMarkup("Schedule post")} <input class="input" type="datetime-local" name="scheduleTime" value="${escapeHTML(options.scheduleTime)}"><small>${uiMarkup("Use your local date and time.")}</small></label>
-      <label><input type="checkbox" name="hideLinkPreview" ${options.hideLinkPreview ? 'checked' : ''}> ${uiMarkup("Hide Tefsen link preview")}</label>` : ''}
-      <input type="hidden" name="quotedPostId" value="${escapeHTML(options.quotedPostId)}">
-    </div>
-    ${state.mode === 'firebase' ? pollEditorMarkup(pollDraft) : ''}
-    </details>
-    <section class="social-compose-preview" data-compose-preview hidden><h3 tabindex="-1">${uiMarkup("Post preview")}</h3><div class="social-compose-author">${avatar(state.profile,'sm')}<b>${escapeHTML(state.profile?.fullName || 'Tefsen member')}</b></div><p data-compose-preview-text></p><ul data-compose-preview-poll hidden></ul><small data-compose-confirm-note hidden>${uiMarkup("Anyone can read your post, display name, and username. Flagged posts stay private during review.")}</small></section>
-    <div class="social-compose-meta"><span data-compose-draft-status>${draft.trim() ? uiMarkup("Draft saved on this device") : uiMarkup("Character limit")}</span><span data-compose-count>${draft.trim().length}/${limits.maxChars}</span></div>
-    <progress class="social-compose-progress" aria-label="${uiMarkup("Draft length")}" data-compose-progress value="${draft.trim().length}" max="${limits.maxChars}"></progress>
-    <div class="social-compose-draft" data-compose-draft-controls ${draft.trim() ? '' : 'hidden'}><button type="button" data-compose-clear>${uiMarkup("Clear draft")}</button><button type="button" data-save-draft-copy>${uiMarkup("Save copy")}</button></div>
-    <details data-draft-library><summary data-draft-summary>${uiMarkup("Drafts")}</summary><div data-draft-copies></div></details>
-    <div class="social-compose-rule">${icon('info',20)}<div><strong>${uiMarkup("Before you post")}</strong><p>${uiMarkup("Only Tefsen links can be posted here. Posts flagged for review stay private.")}</p></div></div>
-    </div></form></section></div>`;
+      <header class="modal-head">
+        <button class="close-btn" type="button" data-close-modal aria-label="${uiMarkup("Back")}">${icon('arrow-left',22)}</button>
+        <h2 id="compose-title" tabindex="-1" autofocus>${uiMarkup("New post")}</h2>
+        <button class="btn btn-primary" type="submit" ${draft.trim()?'':'disabled'}>${uiMarkup("Post")}</button>
+      </header>
+      <div class="modal-body">
+        <div class="form-error" data-compose-error role="status"></div>
+        <div class="social-compose-tabs" role="group" aria-label="${uiMarkup("Post editor view")}">
+          <button type="button" data-compose-tab="write" aria-pressed="true">${uiMarkup("Write")}</button>
+          <button type="button" data-compose-tab="preview" aria-pressed="false">${uiMarkup("Preview")}</button>
+        </div>
+        <div class="social-compose-writing" data-compose-writing>
+          <div class="social-compose-author">
+            ${avatar(state.profile,'sm')}
+            <span><b>${escapeHTML(state.profile?.fullName || 'Posting profile')}</b><small>${icon('globe',13)} ${uiMarkup("Public feed")}</small></span>
+          </div>
+          <div class="social-compose-field">
+            <textarea class="textarea social-compose-text" id="social-compose-text" name="content" rows="5" maxlength="${limits.maxChars}" required aria-label="${uiMarkup("Your post")}" placeholder="${uiMarkup("Your post")}">${escapeHTML(draft)}</textarea>
+            <div class="social-mention-results" data-mention-results aria-label="${uiMarkup("Suggested people")}"></div>
+          </div>
+          <div class="social-compose-meta"><span data-compose-draft-status>${draft.trim() ? uiMarkup("Draft saved on this device") : ''}</span><span data-compose-count>${draft.trim().length} / ${limits.maxChars}</span></div>
+          ${options.quotedPostId ? `<div data-quote-draft>${uiMarkup("Quoting a Tefsen post")} <button type="button" class="social-secondary" data-remove-quote>${uiMarkup("Remove quote")}</button></div>` : ''}
+          <div class="social-compose-tools">
+            <details class="social-options" data-post-options>
+              <summary>${uiMarkup("Post options")}</summary>
+              <div class="form-grid social-compose-options">
+                <label>${uiMarkup("Topic")} <select class="select" name="topic"><option value="">${uiMarkup("No topic")}</option>${Object.entries(topics).map(([id,label]) => `<option value="${id}" ${options.topic === id ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>
+                <label>${uiMarkup("Who can reply")} <select class="select" name="replyAudience">${Object.entries(replyAudiences).map(([id,label]) => `<option value="${id}" ${options.replyAudience === id ? 'selected' : ''}>${uiMarkup(label)}</option>`).join('')}</select></label>
+                ${state.mode === 'firebase' ? `<label>${uiMarkup("Schedule post")} <input class="input" type="datetime-local" name="scheduleTime" value="${escapeHTML(options.scheduleTime)}"><small>${uiMarkup("Use your local date and time.")}</small></label>` : ''}
+                ${state.mode === 'firebase' ? pollEditorMarkup(pollDraft) : ''}
+                <details class="social-options social-compose-extra" ${options.spoiler || options.seriesTitle || options.ama || options.hideLinkPreview ? 'open' : ''}>
+                  <summary>${uiMarkup("More options")}</summary>
+                  <div class="form-grid">
+                    <small>${uiMarkup("Use **bold**, > quote, or - list.")}</small>
+                    <label>${uiMarkup("Spoiler label")} <input class="input" name="spoiler" maxlength="60" value="${escapeHTML(options.spoiler)}" placeholder="Optional, e.g. Match result"></label>
+                    <label>${uiMarkup("Series name")} <input class="input" name="seriesTitle" maxlength="60" value="${escapeHTML(options.seriesTitle)}" placeholder="${uiMarkup("Optional")}"></label>
+                    <label><input type="checkbox" name="ama" ${options.ama ? 'checked' : ''}> ${uiMarkup("Ask me anything")}</label>
+                    ${state.mode === 'firebase' ? `<label><input type="checkbox" name="hideLinkPreview" ${options.hideLinkPreview ? 'checked' : ''}> ${uiMarkup("Hide Tefsen link preview")}</label>` : ''}
+                  </div>
+                </details>
+                <input type="hidden" name="quotedPostId" value="${escapeHTML(options.quotedPostId)}">
+              </div>
+            </details>
+            <details class="social-options social-compose-library" data-draft-library>
+              <summary data-draft-summary>${uiMarkup("Drafts")}</summary>
+              <div class="social-compose-library-panel">
+                <div class="social-compose-draft" data-compose-draft-controls ${draft.trim() ? '' : 'hidden'}>
+                  <button type="button" data-save-draft-copy>${uiMarkup("Save copy")}</button>
+                  <button type="button" data-compose-clear>${uiMarkup("Clear draft")}</button>
+                </div>
+                <div data-draft-copies></div>
+              </div>
+            </details>
+          </div>
+          <p class="social-compose-rule">${uiMarkup("Only Tefsen links can be posted here. Posts flagged for review stay private.")}</p>
+        </div>
+        <section class="social-compose-preview" data-compose-preview hidden>
+          <h3 tabindex="-1">${uiMarkup("Post preview")}</h3>
+          <div class="social-compose-author">
+            ${avatar(state.profile,'sm')}
+            <span><b>${escapeHTML(state.profile?.fullName || 'Tefsen member')}</b><small>${icon('globe',13)} ${uiMarkup("Public feed")}</small></span>
+          </div>
+          <p data-compose-preview-text></p>
+          <ul data-compose-preview-poll hidden></ul>
+          <small data-compose-confirm-note hidden>${uiMarkup("Anyone can read your post, display name, and username. Flagged posts stay private during review.")}</small>
+        </section>
+      </div>
+    </form>
+  </section></div>`;
   updateComposerDraftList(modalRoot.querySelector('[data-compose-form]'), uid);
 }
 function openReportModal(postId) {
@@ -3256,8 +3300,12 @@ async function handleClick(event) {
       form.querySelector('[data-poll-fields]').hidden = true;
       for (const field of form.querySelectorAll('[data-poll-option]')) field.value = '';
     }
-    const textarea=modalRoot.querySelector('[data-compose-form] textarea');
-    if(textarea){textarea.value='';textarea.dispatchEvent(new Event('input',{bubbles:true}));textarea.focus();}
+    form.querySelector('[data-draft-library]').open = false;
+    form.querySelector('[data-compose-error]').textContent = '';
+    const textarea = form.elements.namedItem('content');
+    textarea.value = '';
+    textarea.dispatchEvent(new Event('input', { bubbles:true }));
+    textarea.focus();
     return;
   }
   if (event.target.closest('[data-close-modal]')) { modalRoot.querySelector('[data-profile-form]')?.__avatarCrop?.dispose?.(); modalRoot.innerHTML=''; return; }
@@ -3565,12 +3613,8 @@ function showComposePreview(form, mode) {
   const confirming = mode === 'confirm';
   form.dataset.confirming = String(confirming);
   const field = form.elements.namedItem('content');
-  field.closest('.social-compose-field').hidden = showingPreview;
-  const editor = form.querySelector('[data-poll-editor]');
-  if (editor) editor.hidden = showingPreview;
-  form.querySelector('[data-post-options]').hidden = showingPreview;
-  form.querySelector('[data-draft-library]').hidden = showingPreview;
-  form.querySelector('[data-compose-draft-controls]').hidden = showingPreview || !field.value.trim();
+  form.querySelector('[data-compose-writing]').hidden = showingPreview;
+  if (showingPreview) form.querySelector('[data-draft-library]').open = false;
   form.querySelector('[data-compose-tab="write"]').setAttribute('aria-pressed', String(!showingPreview));
   form.querySelector('[data-compose-tab="preview"]').setAttribute('aria-pressed', String(showingPreview));
   const preview = form.querySelector('[data-compose-preview]');
@@ -4087,12 +4131,11 @@ document.addEventListener('input', event => {
   }
   if(event.target.matches('[data-compose-form] textarea[name="content"]')) {
     const field=event.target;
-    if(state.user?.uid)saveDraft(localStorage,state.user.uid,field.value);
+    const saved = state.user?.uid && saveDraft(localStorage,state.user.uid,field.value);
     if (state.mode === 'firebase') queueMentionSuggestions(field, state.user?.uid);
     const length = field.value.trim().length;
-    field.form.querySelector('[data-compose-count]').textContent = `${length}/${field.maxLength}`;
-    field.form.querySelector('[data-compose-progress]').value = length;
-    field.form.querySelector('[data-compose-draft-status]').textContent = length ? uiText("Draft saved on this device") : uiText("Character limit");
+    field.form.querySelector('[data-compose-count]').textContent = `${length} / ${field.maxLength}`;
+    field.form.querySelector('[data-compose-draft-status]').textContent = length && saved ? uiText("Draft saved on this device") : '';
     field.form.querySelector('[data-compose-draft-controls]').hidden = !length;
     if (field.form.dataset.submitting !== 'true') field.form.querySelector('button[type="submit"]').disabled = !length;
     return;

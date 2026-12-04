@@ -146,14 +146,6 @@ html.tefsen-v2 .tefsen-text-social .social-plus-card small{font-size:13px;color:
 html.tefsen-v2 .tefsen-text-social .social-profile-tabs{margin:0 0 14px}
 html.tefsen-v2 .social-compose-modal{background:var(--tefsen-surface)!important;color:var(--tefsen-text)!important;border:1px solid var(--tefsen-border)!important;max-width:610px!important}
 html.tefsen-v2 .social-compose-modal .modal-head{background:var(--tefsen-surface)!important;color:var(--tefsen-text)!important;border-bottom:1px solid var(--tefsen-border)!important}
-html.tefsen-v2 .social-compose-modal .modal-body{padding:22px!important}
-html.tefsen-v2 .social-compose-modal .social-compose-author{display:flex;align-items:center;gap:12px;margin-bottom:20px}
-html.tefsen-v2 .social-compose-modal .social-compose-author .avatar{width:46px;height:46px;border-radius:50%}
-html.tefsen-v2 .social-compose-modal .social-compose-author b{font-size:15px;display:block}
-html.tefsen-v2 .social-compose-modal .social-compose-author small{display:block;color:var(--tefsen-muted);margin-top:4px}
-html.tefsen-v2 .social-compose-modal .social-compose-text{min-height:210px!important;resize:vertical;padding:14px!important;border:1px solid var(--tefsen-border)!important;border-radius:var(--tefsen-shape)!important;color:var(--tefsen-text)!important;font:1.25rem/1.5 var(--tefsen-serif)!important}
-html.tefsen-v2 .social-compose-modal .social-compose-text::placeholder{color:var(--tefsen-muted)}
-html.tefsen-v2 .social-compose-modal .social-compose-meta{display:flex;justify-content:space-between;color:var(--tefsen-muted);font-size:12px;gap:12px}
 html.tefsen-v2 .social-compose-modal .btn-primary{background:var(--tefsen-accent)!important;color:var(--tefsen-on-accent)!important;border-color:var(--tefsen-accent)!important;border-radius:99px!important;padding:11px 25px!important;box-shadow:none!important}
 html.tefsen-v2 .tefsen-text-social .mobile-bottom{
   display:grid!important;grid-template-columns:minmax(0,3fr) minmax(0,1fr)!important;gap:0;
@@ -254,8 +246,6 @@ html.tefsen-v2 .tefsen-text-social .social-main .widget,
 html.tefsen-v2 .tefsen-text-social .section-card{border-color:var(--social-border)!important}
 
 /* Android-parity controls: character drafts, search modes, keyboard safety. */
-html.tefsen-v2 .social-compose-modal .social-compose-draft{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--tefsen-muted);font-size:12px}
-html.tefsen-v2 .social-compose-modal .social-compose-draft button{border:1px solid var(--tefsen-border);border-radius:999px;background:var(--tefsen-bg);color:var(--tefsen-text);min-height:36px;padding:0 15px;cursor:pointer}
 html.tefsen-v2 .social-compose-modal .modal-head button:disabled{opacity:.45;cursor:not-allowed}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:18px 0}
 html.tefsen-v2 .tefsen-text-social .social-search-tabs button{border:1px solid var(--social-border);background:transparent;color:var(--social-muted);padding:12px;border-radius:13px;cursor:pointer}
