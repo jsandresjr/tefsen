@@ -52,7 +52,7 @@ on:
       - 'app/js/services/community-service.js'
       - 'app/js/services/success-story-service.js'
       - 'app/js/services/journey-story-service.js'
-      - 'app/js/services/global-search-service.js'
+      - 'app/js/services/text-first-workflow.mjs'
       - 'app/js/services/notification-service.js'
       - 'app/js/services/notification-state-service.js'
       - 'app/js/services/saved-community-service.js'
@@ -62,7 +62,6 @@ on:
       - 'app/css/v27-moderation.css'
       - 'app/css/v28-recognition.css'
       - 'app/css/v29-search-integrity.css'
-      - 'app/js/services/global-search-service.js'
       - 'app/js/services/opportunity-service.js'
       - 'app/js/services/public-profile-service.js'
       - 'app/js/store.js'
@@ -121,8 +120,7 @@ jobs:
           node --check ../app/js/services/moderation-service.js
           node --check ../app/js/services/public-profile-service.js
           node --check ../app/js/services/public-profile-record-service.js
-          node --check ../app/js/services/global-search-service.js
-          node --check ../app/js/services/opportunity-service.js
+          node --check ../app/js/services/text-first-workflow.mjs
           node --check ../app/js/services/app-check-readiness-service.js
           node --check ../app/js/services/auth-service.js
           node --check ../app/js/services/account-bootstrap-service.js
