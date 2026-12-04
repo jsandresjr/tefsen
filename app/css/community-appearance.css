@@ -519,33 +519,37 @@ html.tefsen-v2 #modal-root .social-compose-modal .modal-body {
 .social-compose-author small {
   display: flex; align-items: center; gap: 4px; font-size: .8125rem; color: var(--tefsen-muted);
 }
-.social-compose-tabs { display: flex; gap: 10px; }
-.social-compose-tabs button {
-  min-block-size: 44px; padding: 5px 10px; border: 0; border-block-end: 2px solid transparent;
-  background: none; color: var(--tefsen-muted); cursor: pointer; font: inherit;
-  transition: color 150ms ease, border-color 150ms ease;
+.social-compose-audience {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; font-size: .875rem;
+  overflow-wrap: anywhere;
 }
-.social-compose-tabs button[aria-pressed="true"] {
-  color: var(--tefsen-text); border-block-end-color: var(--tefsen-accent); font-weight: 650;
-}
-.social-compose-field { min-inline-size: 0; }
+.social-compose-audience .avatar { flex: none; width: 38px; height: 38px; border-radius: 50%; }
+.social-compose-audience small { display: block; color: var(--tefsen-muted); }
+.social-compose-audience .signal-art svg { width: 160px; }
+.social-compose-public { flex: none; margin-inline-start: auto; color: var(--tefsen-accent); }
+.social-compose-field { display: grid; gap: 6px; min-inline-size: 0; }
+.social-compose-field label { font-size: .875rem; color: var(--tefsen-muted); }
 html.tefsen-v2 #modal-root .social-compose-modal .social-compose-text {
-  display: block; width: 100%; min-inline-size: 0; min-block-size: 9rem; max-block-size: 40dvh;
-  padding: 10px 0 12px !important; resize: vertical; border: 0 !important;
-  border-block-end: 1px solid var(--tefsen-border) !important; border-radius: 0 !important;
-  background: transparent !important; color: var(--tefsen-text) !important;
-  font: 1.125rem/1.5 system-ui, sans-serif !important; box-shadow: none !important;
+  display: block; width: 100%; min-inline-size: 0; min-block-size: 12rem; max-block-size: 50dvh;
+  padding: 14px !important; resize: vertical; border: 1px solid var(--tefsen-border) !important;
+  border-radius: var(--tefsen-shape) !important; background: var(--tefsen-surface) !important;
+  color: var(--tefsen-text) !important; font: 1.25rem/1.5 var(--tefsen-serif) !important; box-shadow: none !important;
 }
 html.tefsen-v2 #modal-root .social-compose-modal .social-compose-text:focus {
-  border-block-end-color: var(--tefsen-accent) !important; outline: none;
+  border-color: var(--tefsen-accent) !important;
+  outline: 2px solid var(--tefsen-accent); outline-offset: 1px;
 }
 .social-compose-text::placeholder { color: var(--tefsen-muted); opacity: 1; }
 .social-compose-modal .form-error:empty, .social-compose-field .social-mention-results:empty { display: none; }
 .social-compose-meta {
-  display: flex; justify-content: space-between; gap: 10px;
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
   color: var(--tefsen-muted); font-size: .8125rem; font-variant-numeric: tabular-nums;
 }
-[data-compose-count] { text-align: end; white-space: nowrap; }
+.social-compose-meta [data-compose-count] {
+  padding: 4px 8px; text-align: end; white-space: nowrap; border-radius: 8px;
+  background: var(--tefsen-raised); color: var(--tefsen-text);
+}
+.social-compose-progress { inline-size: 100%; block-size: 5px; accent-color: var(--tefsen-accent); }
 .social-compose-tools { position: relative; }
 .social-compose-tools > details { margin: 0; }
 .social-compose-tools > details > summary, .social-compose-extra > summary {
@@ -583,10 +587,20 @@ html.tefsen-v2 #modal-root .social-compose-modal .social-compose-text:focus {
   display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px;
 }
 .social-compose-draft { border-block-end: 1px solid var(--tefsen-border); }
-.social-compose-rule { margin: 0; color: var(--tefsen-muted); font-size: .8125rem; line-height: 1.5; }
-.social-compose-preview { display: grid; gap: 12px; padding-block-end: 12px; border-block-end: 1px solid var(--tefsen-border); }
+.social-compose-rule {
+  display: flex; gap: 10px; padding: 14px; border: 1px solid var(--tefsen-border);
+  border-radius: 16px; background: var(--tefsen-surface); color: var(--tefsen-muted);
+  font-size: .8125rem; line-height: 1.5;
+}
+.social-compose-rule svg { flex: none; }
+.social-compose-rule strong { color: var(--tefsen-text); }
+.social-compose-rule p { margin: 4px 0 0; }
+.social-compose-preview {
+  display: grid; gap: 12px; padding: 14px; border: 1px solid var(--tefsen-border);
+  border-radius: var(--tefsen-shape); background: var(--tefsen-surface);
+}
 .social-compose-preview h3, .social-compose-preview p { margin: 0; overflow-wrap: anywhere; }
-.social-compose-preview p { white-space: pre-wrap; font-size: 1rem; line-height: 1.55; }
+.social-compose-preview p { white-space: pre-wrap; font: 1.125rem/1.55 var(--tefsen-serif); }
 .social-compose-preview small { color: var(--tefsen-muted); }
 html.tefsen-v2 #toast-root .toast {
   background: var(--tefsen-raised); color: var(--tefsen-text); border-color: var(--tefsen-border);

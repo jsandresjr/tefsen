@@ -2791,20 +2791,23 @@ function openComposer(loadedCopy = null) {
       </header>
       <div class="modal-body">
         <div class="form-error" data-compose-error role="status"></div>
-        <div class="social-compose-tabs" role="group" aria-label="${uiMarkup("Post editor view")}">
+        <div class="signal-panel social-compose-audience" data-compose-audience>
+          ${signalArtwork()}${avatar(state.profile,'sm')}
+          <span><strong>${escapeHTML(state.profile?.fullName || 'Posting profile')}</strong>${state.profile?.username ? `<small>@${escapeHTML(state.profile.username.replace(/^@+/, ''))}</small>` : ''}</span>
+          <span class="social-compose-public" role="img" aria-label="${uiMarkup("Public feed")}">${icon('globe',19)}</span>
+        </div>
+        <div class="signal-segment" role="group" aria-label="${uiMarkup("Post editor view")}">
           <button type="button" data-compose-tab="write" aria-pressed="true">${uiMarkup("Write")}</button>
           <button type="button" data-compose-tab="preview" aria-pressed="false">${uiMarkup("Preview")}</button>
         </div>
         <div class="social-compose-writing" data-compose-writing>
-          <div class="social-compose-author">
-            ${avatar(state.profile,'sm')}
-            <span><b>${escapeHTML(state.profile?.fullName || 'Posting profile')}</b><small>${icon('globe',13)} ${uiMarkup("Public feed")}</small></span>
-          </div>
           <div class="social-compose-field">
-            <textarea class="textarea social-compose-text" id="social-compose-text" name="content" rows="5" maxlength="${limits.maxChars}" required aria-label="${uiMarkup("Your post")}" placeholder="${uiMarkup("Your post")}">${escapeHTML(draft)}</textarea>
+            <label for="social-compose-text">${uiMarkup("Your post")}</label>
+            <textarea class="textarea social-compose-text" id="social-compose-text" name="content" rows="6" maxlength="${limits.maxChars}" required placeholder="${uiMarkup("An idea, a lesson, or news worth sharing…")}">${escapeHTML(draft)}</textarea>
             <div class="social-mention-results" data-mention-results aria-label="${uiMarkup("Suggested people")}"></div>
           </div>
-          <div class="social-compose-meta"><span data-compose-draft-status>${draft.trim() ? uiMarkup("Draft saved on this device") : ''}</span><span data-compose-count>${draft.trim().length} / ${limits.maxChars}</span></div>
+          <div class="social-compose-meta"><span data-compose-draft-status>${uiMarkup(draft.trim() ? "Draft saved on this device" : "Character limit")}</span><span data-compose-count>${draft.trim().length} / ${limits.maxChars}</span></div>
+          <progress class="social-compose-progress" aria-label="${uiMarkup("Draft length")}" data-compose-progress value="${draft.trim().length}" max="${limits.maxChars}"></progress>
           ${options.quotedPostId ? `<div data-quote-draft>${uiMarkup("Quoting a Tefsen post")} <button type="button" class="social-secondary" data-remove-quote>${uiMarkup("Remove quote")}</button></div>` : ''}
           <div class="social-compose-tools">
             <details class="social-options" data-post-options>
@@ -2838,7 +2841,10 @@ function openComposer(loadedCopy = null) {
               </div>
             </details>
           </div>
-          <p class="social-compose-rule">${uiMarkup("Only Tefsen links can be posted here. Posts flagged for review stay private.")}</p>
+          <div class="social-compose-rule">
+            ${icon('info',19)}
+            <div><strong>${uiMarkup("Before you post")}</strong><p>${uiMarkup("Only Tefsen links can be posted here. Posts flagged for review stay private.")}</p></div>
+          </div>
         </div>
         <section class="social-compose-preview" data-compose-preview hidden>
           <h3 tabindex="-1">${uiMarkup("Post preview")}</h3>
@@ -3614,6 +3620,7 @@ function showComposePreview(form, mode) {
   form.dataset.confirming = String(confirming);
   const field = form.elements.namedItem('content');
   form.querySelector('[data-compose-writing]').hidden = showingPreview;
+  form.querySelector('[data-compose-audience]').hidden = showingPreview;
   if (showingPreview) form.querySelector('[data-draft-library]').open = false;
   form.querySelector('[data-compose-tab="write"]').setAttribute('aria-pressed', String(!showingPreview));
   form.querySelector('[data-compose-tab="preview"]').setAttribute('aria-pressed', String(showingPreview));
@@ -4135,7 +4142,10 @@ document.addEventListener('input', event => {
     if (state.mode === 'firebase') queueMentionSuggestions(field, state.user?.uid);
     const length = field.value.trim().length;
     field.form.querySelector('[data-compose-count]').textContent = `${length} / ${field.maxLength}`;
-    field.form.querySelector('[data-compose-draft-status]').textContent = length && saved ? uiText("Draft saved on this device") : '';
+    field.form.querySelector('[data-compose-progress]').value = length;
+    field.form.querySelector('[data-compose-draft-status]').textContent = length
+      ? (saved ? uiText("Draft saved on this device") : '')
+      : uiText("Character limit");
     field.form.querySelector('[data-compose-draft-controls]').hidden = !length;
     if (field.form.dataset.submitting !== 'true') field.form.querySelector('button[type="submit"]').disabled = !length;
     return;
