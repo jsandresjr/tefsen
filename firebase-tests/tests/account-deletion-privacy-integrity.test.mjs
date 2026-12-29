@@ -46,7 +46,9 @@ test('legacy delete-account URL redirects to canonical route',()=>{
 });
 
 test('Privacy Policy describes the same Web deletion request flow',()=>{
-  assert.match(privacyPolicy,/Last updated:<\/strong> October 12, 2026/);
+  assert.match(privacyPolicy,/Last updated:<\/strong> December 29, 2026/);
+  assert.match(privacyPolicy,/Account deletion removes the messages you sent/);
+  assert.match(privacyPolicy,/not end-to-end encrypted/);
   assert.match(privacyPolicy,/Settings → Security → Account deletion/);
   assert.match(privacyPolicy,/verified request, not an immediate one-click browser action/i);
   assert.match(privacyPolicy,/Self-service removal of an individual public text post or profile photo is separate/i);
