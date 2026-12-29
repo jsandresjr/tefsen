@@ -9,7 +9,7 @@ import { DEMO_USERS, DEMO_POSTS, DEMO_COMMENTS } from './demo-data.js';
 import { isPublicProfileActivity, projectPublicUser, resolveProfilePhotoForUpdate, validatePublicProfileDraft } from './public-profile-service.js';
 import { validateSuccessStoryDraft } from './success-story-service.js';
 import { validateJourneyStoryDraft } from './journey-story-service.js';
-import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js?v=109';
+import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js?v=110';
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
 import { watchFollowingPosts } from './following-feed.mjs';
 import {
