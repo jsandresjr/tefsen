@@ -36,6 +36,7 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
   const isMention=type === 'mention';
   const isPoll=type === 'poll_closed';
   const isRoundup=type === 'weekly_roundup' && /^weekly_roundup_\d{4}-\d{2}-\d{2}$/.test(id) && raw.accountInbox === true;
+  const createdAt=raw.createdAt||raw.createdAtMillis||raw.timestamp||raw.updatedAt||null;
 
   const title=clean(
     raw.title ||
@@ -57,10 +58,10 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
     actionLabel:isRoundup?'Open weekly roundup':isPoll?'View poll results':isReply?'Open post':'View update',
     read:Boolean(raw.read||raw.isRead||readIds.has(`activity:${id}`)),
     accountInbox: raw.accountInbox === true,
-    createdAt:raw.createdAt||raw.timestamp||raw.updatedAt||null,
+    createdAt,
     timeLabel:'',
     dueDays:null,
-    sortTime:dateTimeMillis(raw.createdAt||raw.timestamp||raw.updatedAt),
+    sortTime:dateTimeMillis(createdAt),
     actorName
   };
 }
@@ -87,4 +88,18 @@ export function buildNotificationCenterModel({ activityNotifications = [], readI
     sections: { activity: items },
     empty: items.length === 0
   };
+}
+
+export function groupNotificationsByDate(items, locale, timeZone) {
+  const formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone });
+  const groups = new Map();
+  for (const item of items) {
+    const time = new Date(item.sortTime).getTime();
+    const date = time ? formatter.format(time) : null;
+    if (!groups.has(date)) groups.set(date, { date, items: [], newest: -Infinity });
+    const group = groups.get(date);
+    group.items.push(item);
+    if (date) group.newest = Math.max(group.newest, time);
+  }
+  return [...groups.values()].sort((a, b) => b.newest - a.newest);
 }

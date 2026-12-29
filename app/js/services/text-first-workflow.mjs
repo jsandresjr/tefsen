@@ -22,14 +22,14 @@ export function communityPostTitle(title, body) {
 export function postLimits({ subscribed = false, admin = false } = {}) {
   return {
     maxChars: subscribed || admin ? PAID_POST_CHARS : FREE_POST_CHARS,
-    dailyPosts: admin ? Infinity : subscribed ? PAID_POSTS_PER_DAY : FREE_POSTS_PER_DAY
+    dailyPosts: admin || subscribed ? PAID_POSTS_PER_DAY : FREE_POSTS_PER_DAY
   };
 }
 
 export function validateTextPost(text, limits) {
   const content = String(text || '').trim();
   if (!content) return { valid:false, message:'Write something before posting.', content };
-  if ([...content].length > limits.maxChars) {
+  if (content.length > limits.maxChars) {
     return { valid:false, message:'This post is over your ' + limits.maxChars + '-character limit.', content };
   }
   return { valid:true, message:'', content };

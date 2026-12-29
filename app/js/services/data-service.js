@@ -1,13 +1,15 @@
+import {membership, postingPolicy as getWebPostingPolicy, demoAllowance} from './membership.mjs';
+export {getWebPostingPolicy};
 import { auth, db, storage } from '../firebase-client.js';
 import { preparePhotoBase64, updateProfilePhoto } from './profile-photo-callable.js';
-import { publishCommunityReply, removeCommunityPost, socialAction } from './community-write-service.js?v=92';
+import { fetchPostingAllowance, publishCommunityReply, removeCommunityPost, socialAction } from './community-write-service.js?v=109';
 import { SCHEMA, FIELD_ALIASES } from '../config/schema.js?v=82';
 import { pick, uid, timestampToDate } from '../utils.js';
 import { DEMO_USERS, DEMO_POSTS, DEMO_COMMENTS } from './demo-data.js';
 import { isPublicProfileActivity, projectPublicUser, resolveProfilePhotoForUpdate, validatePublicProfileDraft } from './public-profile-service.js';
 import { validateSuccessStoryDraft } from './success-story-service.js';
 import { validateJourneyStoryDraft } from './journey-story-service.js';
-import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js?v=82';
+import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSettingsCache } from './settings-service.js?v=109';
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
 import { watchFollowingPosts } from './following-feed.mjs';
 import {
@@ -226,84 +228,8 @@ function normalizeRoleValue(role) {
   return 'student';
 }
 
-function resolveSubscription(raw = {}) {
-  const nested = raw.subscription && typeof raw.subscription === 'object'
-    ? raw.subscription
-    : (raw.premiumSubscription && typeof raw.premiumSubscription === 'object' ? raw.premiumSubscription : {});
-  const direct = toBoolean(pick(raw, FIELD_ALIASES.subscriptionActive, false))
-    || toBoolean(nested.active)
-    || toBoolean(nested.isActive)
-    || toBoolean(nested.subscribed);
-  const status = String(pick(raw, FIELD_ALIASES.subscriptionStatus, '') || nested.status || '').trim().toLowerCase();
-  const plan = String(pick(raw, FIELD_ALIASES.subscriptionPlan, '') || nested.plan || nested.tier || nested.productId || '').trim();
-  const expiresAt = pick(raw, FIELD_ALIASES.subscriptionExpiresAt, null)
-    || nested.expiresAt
-    || nested.expiryDate
-    || nested.endAt
-    || null;
-  const expiresDate = timestampToDate(expiresAt);
-  const statusActive = ['active', 'trialing', 'trial', 'subscribed', 'premium', 'paid'].includes(status);
-  const notExpired = expiresDate ? expiresDate.getTime() > Date.now() : false;
-  return {
-    active: Boolean((direct || statusActive || notExpired) && (!expiresAt || notExpired)),
-    status: status || (direct ? 'active' : ''),
-    plan: plan || ((direct || statusActive || notExpired) && (!expiresAt || notExpired) ? 'Tefsen Plus' : 'Free'),
-    expiresAt
-  };
-}
-
-export function getWebPostingPolicy(profile = {}, { admin = false } = {}) {
-  if (admin === true) {
-    return {
-      subscribed: true,
-      admin: true,
-      name: 'Admin Full Access',
-      maxImagesPerPost: 2,
-      maxTotalImageBytes: 6 * 1024 * 1024,
-      dailyImagePosts: Infinity,
-      dailyTextPosts: Infinity,
-      maxChars: 1000
-    };
-  }
-
-  const subscribed = Boolean(profile?.subscriptionActive);
-  if (subscribed) {
-    return {
-      subscribed: true,
-      admin: false,
-      name: 'Tefsen Plus',
-      maxImagesPerPost: 2,
-      maxTotalImageBytes: 6 * 1024 * 1024,
-      dailyImagePosts: 6,
-      dailyTextPosts: 40,
-      maxChars: 1000
-    };
-  }
-
-  return {
-    subscribed: false,
-    admin: false,
-    name: 'Free',
-    maxImagesPerPost: 1,
-    maxTotalImageBytes: 2 * 1024 * 1024,
-    dailyImagePosts: 2,
-    dailyTextPosts: 20,
-    maxChars: 300
-  };
-}
-
-function utcDayKey(date = new Date()) {
-  return date.toISOString().slice(0, 10);
-}
-
-function isWebPostForToday(post, dayKey) {
-  const created = timestampToDate(post.createdAt);
-  if (!created || utcDayKey(created) !== dayKey) return false;
-  return post.webPost === true || String(post.sourcePlatform || '').toLowerCase() === 'web';
-}
-
 export function normalizeUser(raw = {}, id = '') {
-  const subscription = resolveSubscription(raw);
+  const subscription = membership(raw);
   return {
     ...raw,
     id: id || raw.id || raw.uid || '',
@@ -311,7 +237,7 @@ export function normalizeUser(raw = {}, id = '') {
     fullName: pick(raw, FIELD_ALIASES.userName, 'Tefsen User'),
     photoUrl: raw.profilePhotoRemoved === true ? '' : pick(raw, FIELD_ALIASES.userPhoto, ''),
     role: normalizeRoleValue(pick(raw, FIELD_ALIASES.userRole, 'student')),
-    verified: toBoolean(pick(raw, FIELD_ALIASES.userVerified, false)),
+    verified: raw.verificationStatus === 'VERIFIED' || toBoolean(pick(raw, FIELD_ALIASES.userVerified, false)),
     subscriptionActive: subscription.active,
     subscriptionStatus: subscription.status,
     subscriptionPlan: subscription.plan,
@@ -413,7 +339,8 @@ function applyPostAuthor(post, user) {
     authorUsername: user.username || post.authorUsername,
     authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || post.authorPhotoUrl,
     role: user.role || post.role,
-    verified: Boolean(user.verified || post.verified)
+    verified: user.verified === true,
+    eclipseBadge: user.eclipseBadge === true
   };
 }
 
@@ -444,8 +371,9 @@ async function enrichAuthorRecord(mode, item = {}) {
       authorPhotoUrl: user.profilePhotoRemoved ? '' : user.photoUrl || item.authorPhotoUrl || item.profileImageUrl,
       authorRole: user.role || item.authorRole || item.role,
       role: user.role || item.role || item.authorRole,
-      authorVerified: Boolean(user.verified || item.authorVerified || item.verified),
-      verified: Boolean(user.verified || item.verified || item.authorVerified)
+      authorVerified: user.verified === true,
+      verified: user.verified === true,
+      eclipseBadge: user.eclipseBadge === true || membership(user).active
     };
   } catch {
     return item;
@@ -582,7 +510,8 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
     rows.forEach((post, index) => {
       void enrichPostAuthor(mode, post).then(next => {
         if (version !== revision || (next.authorName === post.authorName && next.authorUsername === post.authorUsername &&
-          next.authorPhotoUrl === post.authorPhotoUrl && next.role === post.role && next.verified === post.verified)) return;
+          next.authorPhotoUrl === post.authorPhotoUrl && next.role === post.role && next.verified === post.verified &&
+          next.eclipseBadge === post.eclipseBadge)) return;
         display[index] = next;
         if (!authorFrame) authorFrame = requestAnimationFrame(() => {
           authorFrame = 0;
@@ -648,31 +577,13 @@ export function subscribeFollowingFeed(mode, userId, onChange, onError) {
   );
 }
 
-export async function getDailyPostUsage(mode, userId) {
-  const dayKey = utcDayKey();
-  if (!userId) return { dayKey, textPosts: 0, imagePosts: 0, totalPosts: 0 };
-
-  if (mode === 'demo') {
-    const rows = demoPosts
-      .map(post => normalizePost(post, post.id))
-      .filter(post => String(post.authorId) === String(userId) && isWebPostForToday(post, dayKey));
-    const imagePosts = rows.filter(post => (post.imageUrls?.length || 0) > 0 || Boolean(post.imageUrl)).length;
-    return { dayKey, imagePosts, textPosts: rows.length - imagePosts, totalPosts: rows.length };
-  }
-
-  const q = query(
-    collection(db, C.posts),
-    where('authorId', '==', userId),
-    where('status', '==', 'published'),
-    where('visibility', '==', 'public'),
-    limit(100)
-  );
-  const snap = await getDocs(q);
-  const rows = snap.docs
-    .map(row => normalizePost(row.data(), row.id))
-    .filter(post => isWebPostForToday(post, dayKey));
-  const imagePosts = rows.filter(post => (post.imageUrls?.length || 0) > 0 || Boolean(post.imageUrl)).length;
-  return { dayKey, imagePosts, textPosts: rows.length - imagePosts, totalPosts: rows.length };
+export async function getDailyPostUsage(mode, userId, limit) {
+  if (!userId) throw new Error('Sign in to see your posting allowance.');
+  if (mode !== 'demo') return fetchPostingAllowance(userId);
+  const times = demoPosts.map(post => normalizePost(post, post.id))
+    .filter(post => String(post.authorId) === String(userId))
+    .map(post => timestampToDate(post.createdAt)?.getTime());
+  return demoAllowance(times, limit);
 }
 
 export async function createPost(mode, user, profile, payload, { admin = false } = {}) {
@@ -732,7 +643,7 @@ export async function createPost(mode, user, profile, payload, { admin = false }
   }
 
   const publicMetadata = normalizePublicPostMetadata(payload);
-  if ([...String(payload.content||'').trim()].length > policy.maxChars)
+  if (String(payload.content||'').trim().length > policy.maxChars)
     throw new Error('Post exceeds the '+policy.maxChars+'-character limit for this account.');
   const imageFiles = (Array.isArray(payload.imageFiles) ? payload.imageFiles : [payload.imageFile])
     .filter(file => file && file.size);
@@ -751,14 +662,8 @@ export async function createPost(mode, user, profile, payload, { admin = false }
     throw new Error(`${policy.name} image uploads are limited to ${Math.round(policy.maxTotalImageBytes / 1024 / 1024)} MB total per post.`);
   }
 
-  const usage = await getDailyPostUsage(mode, user.uid);
-  const isImagePost = imageFiles.length > 0;
-  if (isImagePost && usage.imagePosts >= policy.dailyImagePosts) {
-    throw new Error(`Daily image-post limit reached (${policy.dailyImagePosts}). Try again tomorrow.`);
-  }
-  if (!isImagePost && Number.isFinite(policy.dailyTextPosts) && usage.textPosts >= policy.dailyTextPosts) {
-    throw new Error(`Daily text-post limit reached (${policy.dailyTextPosts}). Try again tomorrow.`);
-  }
+  const usage = await getDailyPostUsage(mode, user.uid, policy.dailyTextPosts);
+  if (usage.remaining === 0) throw new Error('You’ve reached your posting limit for the last 24 hours.');
 
   if (mode === 'demo') {
     const imageUrls = imageFiles.map(file => URL.createObjectURL(file));
@@ -1073,7 +978,8 @@ export function subscribeComments(mode, postId, callback, errorCallback = consol
       if (enriched.every((item, index) => !item.authorPhotoUrl &&
           item.authorName === latest[index].authorName && item.authorId === latest[index].authorId &&
           item.role === latest[index].role && item.authorRole === latest[index].authorRole &&
-          item.verified === latest[index].verified && item.authorVerified === latest[index].authorVerified)) return;
+          item.verified === latest[index].verified && item.authorVerified === latest[index].authorVerified &&
+          item.eclipseBadge === latest[index].eclipseBadge)) return;
       latest = enriched;
       publish();
     });

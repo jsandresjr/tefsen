@@ -61,3 +61,7 @@ export async function removeCommunityPost(postId, admin = false) {
   const result = await writeCommunity(admin ? 'adminDeletePost' : 'deleteOwnPost', { postId });
   if (result?.success !== true) throw new Error('Deletion could not be confirmed. Try again.');
 }
+
+export function fetchPostingAllowance(actorUid) {
+  return writeCommunity('getPostingAllowance', {actorUid}, 12000);
+}

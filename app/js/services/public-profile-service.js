@@ -139,7 +139,8 @@ export function projectPublicUser(raw={}, id='') {
     bio,
     photoUrl,
     role,
-    verified:Boolean(raw.verified)
+    verified:raw.verified === true || raw.verificationStatus === "VERIFIED",
+    eclipseBadge:raw.eclipseBadge === true
   };
 }
 
