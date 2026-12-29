@@ -16,6 +16,8 @@ function priorityWeight(priority){
 }
 
 function routeFromActivity(raw={}){
+  if (raw.accountInbox === true && raw.type === 'CHESS_INVITE' && /^[a-f0-9]{64}$/.test(raw.chessMatchId))
+    return 'games/chess/'+raw.chessMatchId;
   const postId=clean(raw.postId||raw.questionId||raw.parentPostId,160);
   if (postId) {
     const replyId = clean(raw.replyId || raw.answerId, 128);
@@ -55,7 +57,7 @@ export function normalizeActivityNotification(raw={},readIds=new Set()){
     title,
     message:rawText || (isReply ? 'Someone added a public reply.' : isLike ? 'Someone liked your public post.' : 'You have a new update.'),
     route:isRoundup?`roundup/${id}`:routeFromActivity(raw),
-    actionLabel:isRoundup?'Open weekly roundup':isPoll?'View poll results':isReply?'Open post':'View update',
+    actionLabel:raw.type==='CHESS_INVITE'?'View invitation':isRoundup?'Open weekly roundup':isPoll?'View poll results':isReply?'Open post':'View update',
     read:Boolean(raw.read||raw.isRead||readIds.has(`activity:${id}`)),
     accountInbox: raw.accountInbox === true,
     createdAt,
