@@ -11,7 +11,7 @@ import {validatePhotoSource} from './services/profile-photo-policy.mjs';
 import {groupFollowedConversations, offlineOwnerKey, offlinePosts, pinnedSearches, quoteExcerpt,
   quotedDraft, reactionLabels, saveOfflinePost, searchPinKey, undoReplyMillis} from './services/community-enhancements.mjs';
 import {mountSharedFolders} from './shared-folders.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, recentSearchEntries, updatedRecentSearches, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=109';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, recentSearchEntries, updatedRecentSearches, boundedRead, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=116';
 import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies,
   translateCommunityText, recordMemberActivity, listAdminMemberActivity } from './services/community-write-service.js?v=109';
 import {
@@ -518,7 +518,8 @@ async function handleAuthChange(user) {
   topicsUnavailable = topicsLoading = false;
   stopRestrictions?.();
   stopRestrictions = null;
-  blocked = new Set();
+  blocked = state.mode === 'firebase' && user ? null : new Set();
+  blocksFailed = false;
   discoveryMode = '';
   suggestedWriters = [];
   privateFollowingLists = null;
@@ -575,14 +576,15 @@ async function handleAuthChange(user) {
     renderRoute();
     if (state.mode === 'firebase') {
       observeTopicPreferences(user);
-      blocksFailed = false;
-      blocked = null;
       stopRestrictions = watchRestrictions(user, ids => {
         if (state.user !== user) return;
+        const target = routeParts()[1];
+        const wasBlocked = blocked?.has(target);
         blocksFailed = !ids;
         blocked = ids;
         if (currentRoute() === 'home') void renderHome();
-        if (currentRoute() === 'profile' && routeParts()[1] && ids?.has(routeParts()[1])) renderRoute();
+        if (currentRoute() === 'search') void renderSearch(state.searchQuery, {force:true});
+        if (currentRoute() === 'profile' && target && (ids?.has(target) || wasBlocked)) renderRoute();
         if (modalRoot.querySelector('[data-writers]')) modalRoot.innerHTML = '';
       });
     }
@@ -2415,12 +2417,13 @@ async function renderProfile(userId = '', activity = '') {
     return;
   }
   let profile = state.profile;
-  const stillHere = () => version === profileRenderVersion && state.user?.uid === currentUserId && currentRoute() === 'profile';
+  const visit = location.hash;
+  const stillHere = () => version === profileRenderVersion && state.user?.uid === currentUserId && location.hash === visit && currentRoute() === 'profile';
   const followRequest = !own && state.mode === 'firebase'
-    ? getProfileFollowStatus(currentUserId, userId).catch(() => null) : null;
+    ? boundedRead(getProfileFollowStatus(currentUserId, userId)).catch(() => null) : null;
   if (!own) {
     renderShell(`<section class="social-empty" role="status">${uiMarkup("Loading profile…")}</section>`, {right:false});
-    profile = await getUserById(state.mode,userId,{ fresh: true }).catch(()=>null);
+    profile = await boundedRead(getUserById(state.mode,userId,{ fresh: true })).catch(()=>null);
     if (!stillHere() || routeParts()[1] !== userId) return;
     if (!profile) {
       renderShell(`<section class="social-empty"><h2>${uiMarkup("Profile unavailable")}</h2>
@@ -2442,7 +2445,7 @@ async function renderProfile(userId = '', activity = '') {
   let loadedPosts = null;
   let postsFailed = false;
   const profileReads = remote && !showReplies
-    ? readProfilePosts(viewer, userId || profile?.localUserId || targetUid, own).catch(() => null) : null;
+    ? boundedRead(readProfilePosts(viewer, userId || profile?.localUserId || targetUid, own)).catch(() => null) : null;
   function listStats() {
     return ['followers','following'].map(kind => {
       const label = kind === 'followers' ? 'Followers' : 'Following';
@@ -2513,30 +2516,45 @@ async function renderProfile(userId = '', activity = '') {
       if (field && Number.isSafeInteger(data[key])) field.textContent = formatCount(data[key]);
     }
   }).catch(() => {}); // The list stays available independently of the count.
+  // Feed, follow and pinned-post reads may finish in any order. Show the feed
+  // as soon as it is ready and ignore results after a route or account change.
+  let loadingActivity = true;
+  const removedDuringLoad = new Set();
+  if (followRequest) void followRequest.then(status => {
+    if (!stillHere() || !status) return;
+    followStatus = status;
+    paint(loadingActivity);
+  });
+  if (!showReplies && profile?.uid && remote) {
+    const pinned = async () => {
+      const pin = await socialAction(currentUserId, 'pinGet', { targetUid: profile.uid });
+      if (!stillHere()) return [];
+      const ids = (pin?.postIds || [pin?.postId]).filter(Boolean).slice(0, 3);
+      const rows = await Promise.all(ids.map(id => getPost(state.mode, id, { requireServer: true }).catch(() => null)));
+      return rows.filter(post => post && !post.hidden && post.status === 'published' && postBelongsToUser(post, profile.uid));
+    };
+    void boundedRead(pinned()).then(rows => {
+      if (!stillHere() || !rows.length) return;
+      featured = rows.filter(post => !removedDuringLoad.has(post.id));
+      paint(loadingActivity);
+    }).catch(() => {});
+  }
   if (showReplies) {
-    replyRows = (await socialAction(currentUserId, 'profileReplies', { targetUid: activityUid }).catch(() => null))?.replies ?? null;
-    if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
-  }
-  if (!showReplies && profile?.uid && state.mode === 'firebase') {
-    const pin = await socialAction(currentUserId, 'pinGet', { targetUid: profile.uid }).catch(() => null);
-    if (!stillHere()) return;
-    const ids = (pin?.postIds || [pin?.postId]).filter(Boolean).slice(0, 3);
-    featured = (await Promise.all(ids.map(id => getPost(state.mode, id, { requireServer: true }).catch(() => null))))
-      .filter(post => post && !post.hidden && post.status === 'published' && postBelongsToUser(post, profile.uid));
-    if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
-  }
-  if (profileReads) {
+    const response = await boundedRead(socialAction(currentUserId, 'profileReplies', { targetUid: activityUid })).catch(() => null);
+    replyRows = response?.replies ?? null;
+  } else if (profileReads) {
     loadedPosts = await profileReads;
     postsFailed = loadedPosts === null;
   }
-  followStatus = await followRequest;
   if (!stillHere()) return;
+  loadingActivity = false;
   paint(false);
   if (!showReplies) {
     let known = new Set(state.posts.map(p => p.id));
     refreshProfilePosts = () => {
       if (!stillHere()) return;
       const next = new Set(state.posts.map(p => p.id));
+      for (const id of known) if (!next.has(id)) removedDuringLoad.add(id);
       const keep = p => !known.has(p.id) || next.has(p.id);
       featured = featured.filter(keep);
       loadedPosts = loadedPosts?.filter(keep);
@@ -3105,10 +3123,17 @@ async function renderSearch(term = '', {force = false} = {}) {
   results.setAttribute('aria-busy', 'true');
   const current = () => generation === activeSearchGeneration && viewer === state.user && location.hash === hash && results.isConnected;
   try {
-    const loaded = query ? await searchAll(state.mode, query.replace(/^@/, ''), mode) : {};
+    if (!blocked) {
+      results.innerHTML = blocksFailed
+        ? `<p role="alert">Couldn’t load account preferences.</p><button type="button" class="social-secondary" data-reload-app>${uiMarkup("Retry")}</button>`
+        : `<p role="status">Checking your account preferences…</p><button type="button" class="social-secondary" data-reload-app>${uiMarkup("Retry")}</button>`;
+      return;
+    }
+    if (force) results.innerHTML = `<p class="social-subtle" role="status">${uiMarkup("Searching…")}</p>`;
+    const loaded = query ? await boundedRead(searchAll(state.mode, query.replace(/^@/, ''), mode)) : {};
     if (!current()) return;
-    const people = postMode ? [] : rankPeople(loaded.users || [], query).slice(0, 50);
-    const candidates = postMode ? mergeSearchPublicPosts(state.posts, loaded.posts) : [];
+    const people = postMode ? [] : rankPeople(loaded.users || [], query, blocked).slice(0, 50);
+    const candidates = postMode ? mergeSearchPublicPosts(state.posts, loaded.posts).filter(post => !restricted(post,blocked)) : [];
     const cutoff = Date.now() - filters.days * 86_400_000;
     const author = filters.author.toLowerCase().replace(/^@/, '');
     const posts = (query ? filterPosts(candidates, query) : candidates).filter(post => {
