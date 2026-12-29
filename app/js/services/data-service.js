@@ -1,3 +1,4 @@
+import { recentUnique } from '../member-tools.mjs?v=112';
 import {membership, postingPolicy as getWebPostingPolicy, demoAllowance} from './membership.mjs';
 export {getWebPostingPolicy};
 import { auth, db, storage } from '../firebase-client.js';
@@ -13,7 +14,7 @@ import { isDevicePalette, normalizeUserSettings, readSettingsCache, writeSetting
 import { mergeNotificationReadIds, notificationReadStatePayload, mergeActivityNotificationRecords } from './notification-state-service.js';
 import { watchFollowingPosts } from './following-feed.mjs';
 import {
-  collection, doc, setDoc, getDoc, getDocFromServer, getDocs, deleteDoc, updateDoc,
+  collection, doc, setDoc, getDoc, getDocFromServer, getDocsFromServer, getDocs, deleteDoc, updateDoc,
   onSnapshot, query, where, limit, serverTimestamp, documentId, orderBy
 } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js';
@@ -472,6 +473,24 @@ export function watchTopicPreferences(userId, onChange, onError) {
   }, onError);
 }
 
+// Profiles must also work when the member has no posts in the Home window.
+export async function readProfilePosts(viewer, target, own) {
+  if (auth.currentUser !== viewer) return [];
+  const fetchRows = async (field, uid, audience) => {
+    const snap = await getDocsFromServer(query(collection(db,C.posts), where(field,'==',uid),
+      where('status','==','published'), where('visibility','==',audience)));
+    return snap.docs.map(row => normalizePost(row.data(),row.id));
+  };
+  const reads = [fetchRows('firebaseUid',own ? viewer.uid : target,'public')];
+  if (own) reads.push(fetchRows('firebaseUid',viewer.uid,'followers'));
+  const results = await Promise.all(reads);
+  // Legacy posts can be keyed only by authorId. Avoid reading a full history twice.
+  if (!results[0].length || (own && target !== viewer.uid)) results.push(await fetchRows('authorId',target,'public'));
+  const rows = recentUnique(results.flat());
+  if (auth.currentUser !== viewer) return [];
+  return enrichPostAuthors('firebase',rows);
+}
+
 export function subscribePosts(mode, callback, errorCallback = console.error) {
   if (mode === 'demo') {
     const rows = demoPosts
@@ -491,20 +510,19 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
 
   let revision = 0;
   let authorFrame = 0;
-  const stop = onSnapshot(q, snap => {
+  let primary = [], latest = [], stopLatest;
+  function publish() {
     const version = ++revision;
     cancelAnimationFrame(authorFrame);
     authorFrame = 0;
     const now = Date.now();
     const readerId = auth?.currentUser?.uid || '';
-    const rows = snap.docs
-      .map(row => {
-        const post = { ...normalizePost(row.data(), row.id), authorPhotoUrl:'' };
+    const rows = recentUnique([...primary,...latest]).slice(0,50)
+      .map(post => {
+        post = { ...post, authorPhotoUrl:'' };
         const author = userProfileCache.get(`${mode}:${readerId}:${post.firebaseUid || post.authorId}`);
         return author?.expiresAt > now ? applyPostAuthor(post, author.profile) : post;
-      })
-      .sort((a, b) => (timestampToDate(b.createdAt)?.getTime() || b.createdAtMillis || 0) -
-        (timestampToDate(a.createdAt)?.getTime() || a.createdAtMillis || 0));
+      });
     const display = [...rows];
     callback(rows);
     rows.forEach((post, index) => {
@@ -519,7 +537,30 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
         });
       });
     });
+  }
+  // Preserve older member-only entries without guestPublic or createdAtMillis.
+  // When the legacy query fills, supplement it with an indexed newest-first window.
+  const decode = snap => snap.docs.map(row => normalizePost(row.data(),row.id));
+  const stop = onSnapshot(q, {includeMetadataChanges:true}, snap => {
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+    primary = decode(snap);
+    if (primary.length === 50 && !stopLatest) {
+      const newest = query(collection(db,C.posts), where('guestPublic','==',true),
+        where('status','==','published'),where('visibility','==','public'),
+        orderBy('createdAtMillis','desc'),limit(50));
+      stopLatest = onSnapshot(newest,{includeMetadataChanges:true}, page => {
+        if (page.metadata.fromCache || page.metadata.hasPendingWrites) return;
+        latest = decode(page);
+        publish();
+      }, () => { latest = []; publish(); });
+    } else if (primary.length < 50 && stopLatest) {
+      stopLatest();
+      stopLatest = null;
+      latest = [];
+    }
+    publish();
   }, error => {
+    stopLatest?.();
     revision++;
     cancelAnimationFrame(authorFrame);
     authorFrame = 0;
@@ -528,6 +569,7 @@ export function subscribePosts(mode, callback, errorCallback = console.error) {
   return () => {
     revision++;
     cancelAnimationFrame(authorFrame);
+    stopLatest?.();
     stop();
   };
 }
