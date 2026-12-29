@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
@@ -66,7 +67,8 @@ test('static asset cache stores only successful same-origin basic responses',()=
   const staticAssets=block('async function staticAssetResponse',"self.addEventListener('install'");
   assert.match(staticAssets,/response\.ok/);
   assert.match(staticAssets,/response\.type === 'basic'/);
-  assert.match(staticAssets,/cache\.put\(request, response\.clone\(\)\)/);
+  assert.match(staticAssets,/saveAsset\(request, response\.clone\(\)\)/);
+  assert.match(staticAssets,/cache\.put\(request, response\)/);
 });
 
 test('offline shell explicitly includes direct and transitive startup modules',()=>{
@@ -88,4 +90,64 @@ test('offline shell explicitly includes direct and transitive startup modules',(
 
 test('PWA shell remains versioned after later completion steps',()=>{
   assert.match(sw,/tefsen-web-shell-v\d+/);
+});
+
+const startup = await readFile(new URL('../../app/js/startup.js', import.meta.url), 'utf8');
+
+test('first paint is independent of blocking styles and the application graph', () => {
+  const first = index.indexOf('id="first-paint"');
+  assert.ok(first > 0 && first < index.indexOf('rel="stylesheet"'));
+  assert.ok(first < index.indexOf('src="js/config/firebase-config.js"'));
+  assert.match(index, /#app-root:not\(:empty\) \+ #first-paint\s*\{ display:none/);
+  assert.match(index, /id="first-paint" role="status"[\s\S]*Opening Tefsen…/);
+  assert.match(index, /data-reload-app/);
+  assert.match(app, /closest\('\[data-retry-boot\]'\)\)\{location\.reload\(\)/);
+  assert.match(app, /class="signal-launch"[\s\S]*data-reload-app/);
+  const script = index.match(/<script async src="(js\/startup\.js\?v=\d+)"/)?.[1];
+  assert.ok(script && sw.includes("'./"+script+"'"));
+});
+
+test('failed imports and slow account startup offer a route-preserving retry, never auto-reload', () => {
+  for (const phase of ['import','missing','auth','ready']) {
+    const listeners = {}, page = {dataset:{}};
+    let reloads=0, timeout;
+    function register(name,fn) {listeners[name]=fn;}
+    runInNewContext(startup,{
+      window:{addEventListener:register},
+      document:{documentElement:page,addEventListener:register,getElementById:()=>({
+        childElementCount:phase==='missing'?0:1,querySelector:()=>phase==='auth'||phase==='import'
+      })},
+      location:{reload(){reloads++;}},setTimeout(fn,ms){assert.equal(ms,10000); timeout=fn;}
+    });
+    if(phase==='import') listeners.error({target:{matches:()=>true}});
+    else timeout();
+    assert.equal(page.dataset.slowStart,phase==='ready'?undefined:'true');
+    assert.equal(reloads,0);
+    listeners.click({target:{closest:()=>null}});
+    assert.equal(reloads,0);
+    if(phase!=='ready') {
+      listeners.click({target:{closest:()=>true},preventDefault(){}});
+      assert.equal(reloads,1);
+    }
+  }
+});
+
+test('a full cache cannot replace a successful app download or block page rendering', async () => {
+  const listeners={}, writes=[];
+  const response={ok:true,type:'basic',clone(){return {body:'copy'};}};
+  runInNewContext(sw,{
+    location:{origin:'https://www.tefsen.com'},self:{addEventListener(name,fn){listeners[name]=fn;}},
+    URL,fetch:async()=>response, caches:{
+      open:async()=>({put:async(req,copy)=>{writes.push(copy.body);throw Error('quota');}}),
+      match:async()=>{throw Error('Successful downloads must not use the fallback');}
+    }
+  });
+  for(const destination of ['document','script','style']){
+    let result,background;
+    listeners.fetch({request:{method:'GET',destination,url:'https://www.tefsen.com/app/'},
+      respondWith(p){result=p;},waitUntil(p){background=p;}});
+    assert.equal(await result,response);
+    await background;
+  }
+  assert.deepEqual(writes,['copy','copy']);
 });

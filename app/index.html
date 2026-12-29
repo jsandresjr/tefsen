@@ -16,6 +16,49 @@
   <link rel="icon" href="assets/tefsen-launcher.png?v=108" type="image/png">
   <link rel="apple-touch-icon" href="assets/tefsen-launcher.png?v=108">
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="modulepreload" href="js/app.js?v=115">
+  <link rel="modulepreload" href="js/firebase-client.js">
+  <link rel="preload" href="assets/tefsen-launcher.png?v=108" as="image">
+  <style>
+    body { margin:0 }
+    #app-root:not(:empty) + #first-paint { display:none }
+    #first-paint { position:fixed; inset:0; z-index:1; display:grid; align-content:center;
+      justify-items:center; gap:18px; text-align:center; font:500 16px/1.5 system-ui,sans-serif;
+      background:#121114; color:#ebe6e4; overflow:auto }
+    @media (prefers-color-scheme:light) { #first-paint { background:#fffbf8; color:#33242b } }
+    #first-paint img { border-radius:18px }
+    #first-paint p { margin:0 }
+    .launch-help { display:none; max-width:26rem; padding-inline:18px; text-align:center }
+    .launch-help a { color:inherit; display:inline-block; padding:10px 16px; font-weight:650 }
+    html[data-slow-start] .launch-help { display:block }
+    html[data-slow-start] .launch-status { display:none }
+    .launch-track { height:3px; width:80px; border-radius:9px; overflow:hidden; background:#92838a35 }
+    .launch-track::before { content:""; display:block; height:100%; border-radius:inherit;
+      background:linear-gradient(90deg,#ff9915,#ff5640,#d12172) }
+    @media (prefers-reduced-motion:no-preference) {
+      .launch-track::before { animation:launch-progress 1.4s ease-in-out infinite }
+      @keyframes launch-progress { from { transform:translateX(-100%) } to { transform:translateX(100%) } }
+    }
+    html[data-slow-start] .launch-track { display:none }
+  </style>
+  <noscript><style>#first-paint { display:none }</style></noscript>
+  <script async src="js/startup.js?v=115"></script>
+</head>
+<body>
+  <a class="skip-link" href="#app-main">Skip to main content</a>
+  <noscript>
+    <div class="noscript">Tefsen Web needs JavaScript enabled.</div>
+  </noscript>
+
+  <div id="app-root"></div>
+  <div id="first-paint" role="status">
+    <img src="assets/tefsen-launcher.png?v=108" width="66" height="66" alt="Tefsen">
+    <p class="launch-status">Opening Tefsen…</p>
+    <div class="launch-track" aria-hidden="true"></div>
+    <div class="launch-help">Tefsen is taking longer than usual. Check your connection.<br><a href="" data-reload-app>Try again</a></div>
+  </div>
+  <!-- Keep the initial view above the stylesheet and script dependencies. -->
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/premium.css">
   <link rel="stylesheet" href="css/premium-v2.css">
@@ -31,19 +74,11 @@
   <link rel="stylesheet" href="css/stage1-safe.css">
   <link rel="stylesheet" href="css/text-first.css?v=106">
   <link rel="stylesheet" href="css/community-appearance.css?v=113">
-</head>
-<body>
-  <a class="skip-link" href="#app-main">Skip to main content</a>
-  <noscript>
-    <div class="noscript">Tefsen Web needs JavaScript enabled.</div>
-  </noscript>
-
-  <div id="app-root"></div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="js/config/firebase-config.js"></script>
-  <script type="module" src="js/app.js?v=113"></script>
+  <script defer src="js/config/firebase-config.js"></script>
+  <script type="module" src="js/app.js?v=115"></script>
   <script type="module" src="js/stage1-safe.js?v=110"></script>
 </body>
 </html>

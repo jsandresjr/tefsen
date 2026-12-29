@@ -447,9 +447,9 @@ function humanError(error) {
 async function boot() {
   if(appStarted)return;
   appStarted=true;
-  applyRuntimeSettings(readSettingsCache('guest'));
-  root.innerHTML=loadingScreen();
   try{
+    applyRuntimeSettings(readSettingsCache('guest'));
+    root.innerHTML=loadingScreen();
     const [env] = await Promise.all([initFirebase(), setInterfaceLanguage().catch(() => {})]);
     if(env.mode==='demo' && window.TEFSEN_FORCE_DEMO_MODE!==true)
       throw new Error('Production Firebase is unavailable.');
@@ -705,7 +705,10 @@ function trackMemberActivity(viewer) {
 
 function loadingScreen(text = 'Opening Tefsen…') {
   return `<main id="app-main" class="signal-launch" tabindex="-1">
-    ${brandMark()}<p role="status">${uiMarkup(text)}</p>
+    ${brandMark()}<p class="launch-status" role="status">${uiMarkup(text)}</p>
+    <div class="launch-track" aria-hidden="true"></div>
+    <div class="launch-help" role="status">Tefsen is taking longer than usual. Check your connection.<br>
+      <a href="" data-reload-app>${uiMarkup("Try again")}</a></div>
   </main>`;
 }
 
@@ -3748,7 +3751,8 @@ async function handleClick(event) {
     go('recover' + (returnPath.startsWith('#/post/') ? returnPath.slice(1) : ''));
     return;
   }
-  if(event.target.closest('[data-retry-boot]')){appStarted=false;await boot();return;}
+  // Fetch a fresh runtime config and module graph if either failed during startup.
+  if(event.target.closest('[data-retry-boot]')){location.reload();return;}
   if (event.target.closest('[data-reload-member]')) { renderRoute(); return; }
   if(event.target.closest('[data-retry-profile]')){if(state.user)await handleAuthChange(state.user);return;}
   const confirmation=event.target.closest('[data-verify-check]');
