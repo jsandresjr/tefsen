@@ -1,3 +1,5 @@
+import {membership} from './services/membership.mjs';
+import { writingPages, writingHeading, hasWritingDraft } from './my-writing.mjs';
 import { initFirebase, appCheck, auth } from './firebase-client.js';
 import { setInterfaceLanguage, languagePickerMarkup, preferredPostTranslationLanguage, rememberPostTranslationLanguage,
   uiText, uiMarkup } from './interface-language.mjs?v=92';
@@ -6,13 +8,13 @@ import {validatePhotoSource} from './services/profile-photo-policy.mjs';
 import {groupFollowedConversations, offlineOwnerKey, offlinePosts, pinnedSearches, quoteExcerpt,
   quotedDraft, reactionLabels, saveOfflinePost, searchPinKey, undoReplyMillis} from './services/community-enhancements.mjs';
 import {mountSharedFolders} from './shared-folders.mjs';
-import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, recentSearchEntries, updatedRecentSearches, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=98';
+import {postLimits, validateTextPost, loadDraft, saveDraft, clearDraft, draftSubmissionId, finishDraftSubmission, chooseSearchMode, recentSearchEntries, updatedRecentSearches, rankPeople, filterPosts, communityPostTitle, mergeSearchPublicPosts, savedLibraryPosts, UNFILED_SAVED_FOLDER} from './services/text-first-workflow.mjs?v=109';
 import { publishCommunityPost, setCommunityFollow, socialAction, readSharedCollection, readPublicProfileReplies,
-  translateCommunityText, recordMemberActivity, listAdminMemberActivity } from './services/community-write-service.js?v=92';
+  translateCommunityText, recordMemberActivity, listAdminMemberActivity } from './services/community-write-service.js?v=109';
 import {
   storedPollDraft, readPollEditor, readPollDraft, validatePollDraft, pollEditorMarkup, pollMarkup,
   foldersMarkup, folderPickerMarkup, queueMentionSuggestions, insertMention
-} from './social-controls.js?v=98';
+} from './social-controls.js?v=109';
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
@@ -22,18 +24,18 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=98';
+} from './services/data-service.js?v=109';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
-import { buildNotificationCenterModel } from './services/notification-service.js?v=90';
+import { buildNotificationCenterModel, groupNotificationsByDate } from './services/notification-service.js?v=106';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
 import { buildPrivacyRequestMailto } from './services/privacy-request-service.js';
 import {
   APPEARANCE_OPTIONS, appearanceLabel, defaultUserSettings, isDevicePalette,
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
-} from './services/settings-service.js?v=90';
-import { createPublicFeedView, seriesNavigationMarkup } from './public-feed-view.js?v=92';
-import { brandMark, signalArtwork } from './signal-design.js';
+} from './services/settings-service.js?v=109';
+import { createPublicFeedView, seriesNavigationMarkup } from './public-feed-view.js?v=109';
+import { brandMark, signalArtwork } from './signal-design.js?v=108';
 import { validPublicEntryId, mergePublicFeedPage } from './services/public-feed-model.mjs?v=88';
 import { readPublicFeed } from './services/public-feed-service.js?v=90';
 import { topics, replyAudiences, ownOption, hasOutsideLink, formatCommunityText } from './services/community-options.mjs?v=87';
@@ -133,6 +135,7 @@ function deactivateModalAccessibility() {
   if (!modalActive) return;
   modalActive = false;
   root.inert = false;
+  refreshWritingDrafts();
   if (skipLink) skipLink.inert = false;
   const returnTarget = modalReturnFocus;
   modalReturnFocus = null;
@@ -248,6 +251,13 @@ function rolePill(role) {
   if (label !== 'admin' && label !== 'mentor') return '';
   const title = label === 'admin' ? 'Admin' : 'Mentor';
   return `<span class="role-pill ${roleClass(title)}">${uiMarkup(title)}</span> &nbsp; `;
+}
+
+function eclipseMark(user) {
+  const privateProfile=user && Object.hasOwn(user,'hasPremiumHSVerification');
+  const visible=privateProfile ? membership(user).active : user?.eclipseBadge === true;
+  return visible
+    ? ' <span role="img" aria-label="Eclipse membership" title="Eclipse membership">◐</span>' : '';
 }
 
 function verifiedMark(value, role) {
@@ -509,6 +519,7 @@ async function handleAuthChange(user) {
   savedRenderVersion++;
   currentUserSettings=readSettingsCache(user?.uid || 'guest');
   applyRuntimeSettings(currentUserSettings);
+  clearTimeout(membershipExpiryTimer);
   setState({user,profile:null,posts:[],notifications:[],unreadCount:0,activeFeedTab:'recent'});
   if (!user) {
     if (previousUser) {
@@ -531,6 +542,7 @@ async function handleAuthChange(user) {
     },user.uid));
     if(state.user?.uid!==userId)return;
     setState({profile});
+    scheduleMembershipExpiry();
     if (state.mode === 'firebase' && user.emailVerified) stopMemberActivity = trackMemberActivity(user);
     stopOwnPhoto = watchOwnProfilePhoto(state.mode, user, photo => {
       if (state.user?.uid !== userId || (state.profile?.photoUrl === photo.photoUrl &&
@@ -676,7 +688,7 @@ function authReturnPath() {
 function authMastheadMarkup(isRegister) {
   const feed = authReturnPath();
   return `<header class="signal-auth-header">
-    <a class="public-brand" href="#/home">${brandMark()}<strong>Tefsen</strong></a>
+    <a class="public-brand" href="#/home">${brandMark()}</a>
     <a class="public-sign-in" href="${feed}">${feed === '#/home' ? uiMarkup("Browse feed") : uiMarkup("Back to thread")} ${icon('arrow-right', 16)}</a>
   </header>${languagePickerMarkup()}${isRegister === undefined ? '' : `<div class="signal-segment" role="group" aria-label="${uiMarkup("Account access")}">
     <button type="button" data-auth-switch="login" aria-pressed="${!isRegister}">${uiMarkup("Sign in")}</button>
@@ -721,7 +733,7 @@ function renderAuth(mode = 'login') {
 
 function renderEmailConfirmation() {
   root.innerHTML=`<main id="app-main" class="signal-auth" tabindex="-1">
-    <header class="signal-auth-header"><span class="public-brand">${brandMark()}<strong>Tefsen</strong></span></header>
+    <header class="signal-auth-header"><span class="public-brand">${brandMark()}</span></header>
     ${authHeroMarkup(uiText("Confirm your email"), "Open the confirmation link in your inbox, then come back here.", 'at')}
     <button type="button" class="signal-primary" data-verify-check>I&#39;ve verified my email</button>
     <button type="button" class="signal-outline" data-verify-resend>${uiMarkup("Resend verification email")}</button>
@@ -736,7 +748,7 @@ function renderPasswordRecovery() {
   root.innerHTML = `<main id="app-main" class="signal-auth" tabindex="-1">
     <header class="signal-auth-header">
       <a class="public-icon" href="${back}" aria-label="${uiMarkup("Back to sign in")}">${icon('arrow-left', 22)}</a>
-      <a class="public-brand" href="#/home">${brandMark()}<strong>Tefsen</strong></a>
+      <a class="public-brand" href="#/home">${brandMark()}</a>
     </header>
     ${authHeroMarkup(uiText("Account recovery"), "Enter your email or username to request a password reset link.", 'lock')}
     <form class="form-grid signal-auth-form" data-recovery-form>
@@ -754,14 +766,19 @@ function demoBanner() {
   return `<div class="demo-banner"><span><b>Interface preview mode.</b> Add your Firebase Web config to sync real Tefsen accounts and data.</span><a href="#" data-demo-info>View setup</a></div>`;
 }
 
-function unreadBadgeMarkup() {
-  return state.unreadCount ? `<small>${Math.min(99,state.unreadCount)}</small>` : '';
+function alertsNavigationLabel(count) {
+  const alerts = uiText("Alerts");
+  return count ? uiText("{0}, {1} unread notifications", alerts, count) : alerts;
 }
 
 function refreshUnreadBadge(shell) {
   const alerts = shell.querySelector('.social-dock [data-route="notifications"]');
-  alerts.querySelector('small')?.remove();
-  alerts.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
+  if (!alerts) return;
+  const badge = alerts.querySelector('[data-unread-badge]');
+  const count = state.unreadCount;
+  badge.hidden = !count;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  alerts.setAttribute('aria-label', alertsNavigationLabel(count));
 }
 
 function renderShell(content, options = {}) {
@@ -785,7 +802,7 @@ function renderShell(content, options = {}) {
     <div class="app-shell tefsen-text-social" data-social-shell="${escapeHTML(shellKey)}">
       <header class="topbar social-topbar">
         <button class="topbar-brand social-brand" type="button" data-route="home" aria-label="${uiMarkup("Tefsen home")}">
-          ${brandMark()}<span>Tefsen</span>
+          ${brandMark()}
         </button>
         <div class="topbar-actions">
           <button class="icon-button" type="button" data-route="search" aria-label="${uiMarkup("Search people and posts")}">${icon('search',22)}</button>
@@ -798,13 +815,14 @@ function renderShell(content, options = {}) {
       <nav class="mobile-bottom social-mobile-nav" aria-label="${uiMarkup("Main navigation")}">
         <div class="social-dock">
           <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="${uiMarkup("Home")}" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>${uiMarkup("Home")}</span></button>
-          <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" aria-label="${uiMarkup("Alerts")}" ${route === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell',22)}<span>${uiMarkup("Alerts")}</span>${unreadBadgeMarkup()}</button>
+          <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" ${route === 'notifications' ? 'aria-current="page"' : ''}><span class="social-dock-icon">${icon('bell',22)}<small data-unread-badge hidden aria-hidden="true"></small></span><span>${uiMarkup("Alerts")}</span></button>
           <button class="${showProfileActive ? 'active' : ''}" type="button" data-route="profile" aria-label="${uiMarkup("Profile")}" ${showProfileActive ? 'aria-current="page"' : ''}>${icon('user',22)}<span>${uiMarkup("Profile")}</span></button>
         </div>
-        <button class="social-dock-post" type="button" data-action="compose" aria-label="${uiMarkup("Create post")}"><span class="social-dock-add" aria-hidden="true">${icon('plus',18)}</span><span>${uiMarkup("Post")}</span></button>
+        <button class="social-dock-post" type="button" data-action="compose" aria-label="${uiMarkup("Create post")}">${icon('plus',18)}<span>${uiMarkup("Post")}</span></button>
       </nav>
     </div>
     ${state.ui.profileMenu ? renderProfileDropdown() : ''}`;
+  refreshUnreadBadge(root);
   normalizeRenderedAccessibility(root);
   requestAnimationFrame(()=>{if(currentRoute()===route)window.scrollTo(0,targetScroll);});
 }
@@ -819,7 +837,7 @@ function renderProfileDropdown() {
       <div class="dropdown-separator" role="separator"></div>
       <button type="button" data-open-appearance role="menuitem" tabindex="-1">${icon('palette',17)} <span>${uiMarkup("Appearance")}</span></button>
       <button type="button" data-route="settings" role="menuitem" tabindex="-1">${icon('settings',17)} <span>${uiMarkup("Settings and privacy")}</span></button>
-      <button type="button" data-route="subscription" role="menuitem" tabindex="-1">${icon('info',17)} <span>Tefsen Verification</span></button>
+      <button type="button" data-route="subscription" role="menuitem" tabindex="-1">${icon('info',17)} <span>Tefsen Plus · Pro</span></button>
       ${adminCapability ? `<button type="button" data-route="admin" role="menuitem" tabindex="-1">${icon('check',17)} ${uiMarkup("Moderation")}</button>` : ''}
       <div class="dropdown-separator" role="separator"></div>
       <button type="button" class="dropdown-danger" data-logout role="menuitem" tabindex="-1">${icon('logout',17)} ${uiMarkup("Sign out")}</button>
@@ -915,8 +933,12 @@ async function renderPostLibrary(kind) {
   const owner = state.user?.uid;
   const version = ++libraryVisit;
   const scheduled = kind === 'scheduled';
-  const title = scheduled ? 'Scheduled posts' : 'Archived posts';
-  const heading = `<div class="social-section-heading"><h1>${title}</h1><a class="social-secondary" href="#/settings">${uiMarkup("Back to settings")}</a></div>`;
+  const heading = writingHeading(kind, uiMarkup);
+  if (kind === 'drafts') {
+    renderShell(heading + '<section data-writing-drafts></section>', {right:false});
+    refreshWritingDrafts();
+    return;
+  }
   const current = () => owner && owner === state.user?.uid && version === libraryVisit && currentRoute() === 'library' && routeParts()[1] === kind;
   renderShell(heading + `<p role="status">Loading posts…</p>`, {right:false});
   try {
@@ -928,9 +950,9 @@ async function renderPostLibrary(kind) {
       const edit = scheduled && row.state === 'queued' && row.revision
         ? `<button type="button" class="social-secondary" data-edit-scheduled-post="${escapeHTML(row.postId)}"
           data-revision="${escapeHTML(row.revision)}" data-publish-at="${escapeHTML(row.publishAtMillis)}"
-          data-post-text="${escapeHTML(row.text)}">Edit scheduled post</button>` : '';
+          data-post-text="${escapeHTML(row.text)}">${uiMarkup("Edit scheduled post")}</button>` : '';
       return `<article class="panel"><div class="post-body"><p>${escapeHTML(row.text)}</p>${date ? `<small>${escapeHTML(date)}</small>` : ''}${row.error ? `<p class="form-error">${escapeHTML(row.error)}</p>` : ''}
-        <div class="social-thread-tools">${edit}<button type="button" class="social-secondary" data-library-post="${escapeHTML(row.postId)}" data-library-kind="${kind}">${label}</button></div></div></article>`;
+        <div class="social-thread-tools">${edit}<button type="button" class="social-secondary" data-library-post="${escapeHTML(row.postId)}" data-library-kind="${kind}">${uiMarkup(label)}</button></div></div></article>`;
     });
     renderShell(heading + (rows.length ? `<div class="social-feed-list">${rows.join('')}</div>` : `<p>${uiMarkup("No posts here yet.")}</p>`), {right:false});
   } catch (error) {
@@ -1121,7 +1143,7 @@ function postCard(post) {
   const title = String(post.title || '').trim();
   const body = String(post.content || '').trim();
   const heading = body ? communityPostTitle(title, body) : '';
-  const published = timestampToDate(post.createdAt);
+  const published = timestampToDate(post.createdAt ?? post.createdAtMillis);
   const followersOnly = post.visibility === 'followers';
   const authorRoute = `profile/${encodeURIComponent(post.firebaseUid || post.authorId || '')}`;
   const handle = String(post.authorUsername || '').replace(/^@/, '');
@@ -1129,8 +1151,15 @@ function postCard(post) {
     <header class="post-head">
       <button class="social-avatar-button" type="button" data-route="${authorRoute}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
       <div class="post-head-main">
-        <button class="user-name-link" type="button" data-route="${authorRoute}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}</b></button>
-        <small>${followersOnly ? `${icon('lock', 13)} Followers only · ` : post.guestPublic === true ? icon('globe', 13) : ''}${handle ? `@${escapeHTML(handle)} · ` : ''}${escapeHTML(published?.toLocaleDateString(undefined, { dateStyle: 'medium' }) || 'Date unavailable')}</small>
+        <button class="user-name-link" type="button" data-route="${authorRoute}"><b>${escapeHTML(post.authorName || 'Tefsen User')} ${verifiedMark(post.verified,post.role)}${eclipseMark(post)}</b></button>
+        <small class="post-meta">
+          ${followersOnly ? `${icon('lock',13)}<span class="post-meta-identity">${uiMarkup("Followers only")}</span><span aria-hidden="true">·</span>`
+            : `${post.guestPublic === true ? `<span role="img" aria-label="${uiMarkup("Public post")}">${icon('globe',13)}</span>` : ''}
+              ${handle ? `<span class="post-meta-identity">@${escapeHTML(handle)}</span><span aria-hidden="true">·</span>` : ''}`}
+          ${published && Number.isFinite(published.getTime())
+            ? `<time datetime="${published.toISOString()}">${escapeHTML(published.toLocaleDateString(document.documentElement.lang, { dateStyle:'medium' }))}</time>`
+            : `<span>${uiMarkup("Date unavailable")}</span>`}
+        </small>
       </div>
       <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="${uiMarkup("Post options")}">${icon('more',20)}</button>
     </header>
@@ -1147,7 +1176,7 @@ function postCard(post) {
     <footer class="post-actions">
       <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-pressed="${liked}" aria-label="${uiMarkup("Like post")}">${icon('heart',21)}<span class="action-count">${formatCount(post.likeCount)}</span></button>
       <button class="action-btn" data-route="post/${encodeURIComponent(post.id)}" aria-label="${uiMarkup("Read replies")}">${icon('comment',20)}<span class="action-count">${formatCount(post.commentCount)}</span></button>
-      <button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${saved ? uiMarkup("Remove saved post") : uiMarkup("Save post")}">${icon('bookmark',21)}</button>
+      <button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${uiMarkup("Save post")}" aria-pressed="${saved}">${icon('bookmark',21)}</button>
     </footer>
   </article>`;
 }
@@ -1313,9 +1342,7 @@ async function renderSavedCommunity() {
         </div><div data-saved-folder-controls></div>
         <div class="social-feed-list" data-saved-results></div></section>`, {right:false});
     } else {
-      const alerts = root.querySelector('.social-mobile-nav [data-route="notifications"]');
-      alerts?.querySelector('small')?.remove();
-      alerts?.insertAdjacentHTML('beforeend', unreadBadgeMarkup());
+      refreshUnreadBadge(root);
     }
     drawSavedLibraryResults();
     const result = await foldersRequest;
@@ -1654,7 +1681,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
         tools.error = '';
       }).catch(error => { tools.error = humanError(error); }).then(queueMetadataDraw),
       own ? socialAction(userId, 'pinGet', { targetUid: userId }).then(pin => {
-        tools.pinned = pin?.postId === postId;
+        tools.pinned = (pin?.postIds || [pin?.postId]).includes(postId);
         queueMetadataDraw();
       }).catch(() => {}) : null,
       socialAction(userId, 'replyLikes', { postId }).then(likes => {
@@ -1701,7 +1728,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
         <header class="post-head">
           <button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(author || '')}">${avatar({fullName:post.authorName,photoUrl:post.authorPhotoUrl})}</button>
           <div class="post-head-main">
-            <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(author || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}</b></button>
+            <button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(author || '')}"><b>${escapeHTML(post.authorName)} ${verifiedMark(post.verified, post.role)}${eclipseMark(post)}</b></button>
             <small>${followersOnly ? uiMarkup("Followers only") + ' · ' : guestVisible ? uiMarkup("Public post") + ' · ' : ''}${relativeTime(post.createdAt ?? post.createdAtMillis)}</small>
           </div>
           <button class="post-menu" type="button" data-post-menu="${escapeHTML(post.id)}" aria-label="${uiMarkup("Post options")}">${icon('more',20)}</button>
@@ -1710,7 +1737,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
         <footer class="post-actions">
           <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-label="${uiMarkup("Like post")}" aria-pressed="${liked}"><span class="action-icon">${icon('heart',19)}</span><span class="action-count">${formatCount(post.likeCount)}</span></button>
           <button class="action-btn" type="button" data-jump-replies aria-label="${uiMarkup("Jump to replies")}">${icon('comment',19)}<span class="action-count">${formatCount(repliesLoading ? post.commentCount : currentComments.length)}</span></button>
-          ${followersOnly ? '' : `<button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${uiMarkup(saved ? "Remove saved post" : "Save post")}">${icon('bookmark',19)}</button>
+          ${followersOnly ? '' : `<button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${uiMarkup("Save post")}" aria-pressed="${saved}">${icon('bookmark',19)}</button>
           <button class="action-btn" data-share="${escapeHTML(post.id)}" aria-label="${uiMarkup("Share post")}">${icon('share',19)}</button>`}
         </footer>
       </article>
@@ -1890,7 +1917,7 @@ async function renderPostDetail(postId, focusReplyId = '') {
             if (reply) reply.likeCount = result.count;
           } else if (action === 'pin' && own) {
             const result = await socialAction(userId, 'pinSet', { postId: tools.pinned ? null : postId, expectedPostId: postId });
-            tools.pinned = result.postId === postId;
+            tools.pinned = (result.postIds || [result.postId]).includes(postId);
           } else if (action === 'vote') {
             const result = await socialAction(userId, 'vote', { postId, selected: Number(button.dataset.pollVote) });
             tools.thread.poll = result.poll;
@@ -1959,8 +1986,8 @@ function answerCard(answer, parent, shareable, canPin, pinned, liked, closed, tr
   const user = { fullName: answer.authorName || answer.userName || 'Tefsen User', photoUrl: answer.authorPhotoUrl || answer.profileImageUrl || '' };
   const authorId = answer.authorId || answer.userId || answer.uid || '';
   const avatarHtml = authorId ? `<button class="avatar-route-button" type="button" data-route="profile/${encodeURIComponent(authorId)}">${avatar(user,'sm')}</button>` : avatar(user,'sm');
-  const nameHtml = authorId ? `<button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(authorId)}"><b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}</b></button>` : `<b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}</b>`;
-  const context = parent ? `<button type="button" class="social-reply-parent" data-focus-reply="${escapeHTML(parent.id)}">${uiMarkup('Replying to {0} · {1}', parent.authorName || uiText('Tefsen member'), (parent.content || '').slice(0, 110))}</button>`
+  const nameHtml = authorId ? `<button class="user-name-link" type="button" data-route="profile/${encodeURIComponent(authorId)}"><b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}${eclipseMark(answer)}</b></button>` : `<b>${escapeHTML(user.fullName)} ${verifiedMark(answer.verified || answer.authorVerified, answer.role || answer.authorRole)}${eclipseMark(answer)}</b>`;
+  const context = parent ? `<button type="button" class="social-reply-parent" data-focus-reply="${escapeHTML(parent.id)}">${icon('arrow-left',15)}<span>${uiMarkup('Replying to {0} · {1}', parent.authorName || uiText('Tefsen member'), (parent.content || '').slice(0, 110))}</span></button>`
     : answer.replyToId ? `<small>${uiMarkup("Earlier reply unavailable")}</small>` : '';
   const share = shareable && answer.guestPublic === true && answer.hidden !== true &&
     answer.visibilityStatus === 'VISIBLE' && validPublicEntryId(answer.id)
@@ -2000,21 +2027,33 @@ async function refreshNotificationCenterData() {
 function notificationIconName(n) {
   if(n.type==='reply') return 'comment';
   if(n.type==='like') return 'heart';
+  if(n.type==='mention') return 'at';
   return 'bell';
 }
 
-function notification21Item(n) {
-  const time=n.timeLabel || (n.createdAt ? relativeTime(n.createdAt) : '');
+function notification21Item(n, timeFormat) {
+  const timestamp = new Date(n.sortTime).getTime();
+  const time = n.timeLabel || (timestamp ? timeFormat.format(timestamp) : '');
+  const title = n.title || 'Tefsen update';
   return `<button class="notification21-item ${n.read?'read':'unread'} priority-${escapeHTML(n.priority||'info')}" type="button"
     data-notification="${escapeHTML(n.id)}" data-notification-route="${escapeHTML(n.route||'')}">
     <span class="notification21-icon">${icon(notificationIconName(n),18)}</span>
     <span class="notification21-copy">
+      ${n.read ? '' : `<span class="sr-only">${uiMarkup("Unread")}</span>`}
+      <strong>${escapeHTML(title)}</strong>
+      ${n.message && n.message !== title ? `<span class="notification21-message">${escapeHTML(n.message)}</span>` : ''}
       ${time ? `<span class="notification21-meta"><small>${escapeHTML(time)}</small></span>` : ''}
-      <strong>${escapeHTML(n.title||'Tefsen update')}</strong>
-      <p>${escapeHTML(n.message||'')}</p>
     </span>
-    ${n.read?'':`<span class="notification21-dot" aria-label="${uiMarkup("Unread")}"></span>`}
   </button>`;
+}
+
+function inboxDateMarkup(notifications) {
+  const locale = document.documentElement.lang || 'en';
+  const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: 'short' });
+  return groupNotificationsByDate(notifications, locale).map(({ date, items }) => `<section class="social-inbox-day">
+    <h2>${date ? escapeHTML(date) : uiMarkup('Date unavailable')}</h2>
+    <div class="social-notification-list">${items.map(item => notification21Item(item, timeFormat)).join('')}</div>
+  </section>`).join('');
 }
 
 async function renderNotifications() {
@@ -2038,17 +2077,18 @@ function renderInbox(activity, conversations = null) {
   const unread = activity.filter(item => !item.read);
   const visible = unreadAlertsOnly ? unread : activity;
   const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>${uiMarkup("Notifications")}</h1></div>
-      <section class="signal-panel social-inbox-summary">${signalArtwork()}<h2>${unread.length} unread</h2>
-        ${unread.length ? `<button class="signal-outline" type="button" data-notifications-mark-all>${uiMarkup("Mark all read")}</button>` : ''}
-      </section>
-      <div class="signal-segment" role="group" aria-label="${uiMarkup("Notification filter")}">
-        <button type="button" data-inbox-filter="all" aria-pressed="${!conversations && !unreadAlertsOnly}">All (${activity.length})</button>
-        <button type="button" data-inbox-filter="unread" aria-pressed="${!conversations && unreadAlertsOnly}">Unread (${unread.length})</button>
+      <div class="social-inbox-summary">
+        <p role="status"><span>${icon('bell',18)}</span>${uiMarkup("{0} unread", unread.length)}</p>
+        ${unread.length ? `<button type="button" data-notifications-mark-all>${uiMarkup("Mark all read")}</button>` : ''}
+      </div>
+      <div class="signal-segment social-inbox-filters" ${state.mode === 'firebase' ? 'data-inbox-conversations' : ''} role="group" aria-label="${uiMarkup("Notification filter")}">
+        <button type="button" data-inbox-filter="all" aria-pressed="${!conversations && !unreadAlertsOnly}"><span>${uiMarkup("All")}</span><small>${activity.length}</small></button>
+        <button type="button" data-inbox-filter="unread" aria-pressed="${!conversations && unreadAlertsOnly}"><span>${uiMarkup("Unread")}</span><small>${unread.length}</small></button>
         ${state.mode === 'firebase' ? `<a href="#/notifications/conversations" ${conversations ? 'aria-current="page"' : ''}>${uiMarkup('Conversations')}</a>` : ''}
       </div>
-      ${conversations ? followedConversationsMarkup(conversations) : visible.length ? `<div class="social-notification-list">${visible.map(notification21Item).join('')}</div>`
-      : `<div class="social-empty social-alert-empty"><div>${icon('bell',30)}</div><h2>${unreadAlertsOnly ? "No unread notifications" : "You’re all caught up"}</h2>
-        ${unreadAlertsOnly && activity.length ? `<button class="social-secondary" type="button" data-inbox-filter="all">See all notifications</button>` : `<p>Replies and activity from your community will appear here.</p>`}</div>`}
+      ${conversations ? followedConversationsMarkup(conversations) : visible.length ? inboxDateMarkup(visible)
+      : `<div class="social-empty social-alert-empty"><div>${icon(unreadAlertsOnly ? 'check' : 'bell',26)}</div><h2>${uiMarkup(unreadAlertsOnly ? "No unread notifications" : "You’re all caught up")}</h2>
+        ${unreadAlertsOnly && activity.length ? `<button class="social-secondary" type="button" data-inbox-filter="all">${uiMarkup("See all notifications")}</button>` : `<p>${uiMarkup("Replies and activity from your community will appear here.")}</p>`}</div>`}
     </section>`;
     renderShell(content,{right:false});
 }
@@ -2070,9 +2110,9 @@ async function renderWeeklyRoundup(notificationId) {
   }
 }
 function profileTabs(current = 'posts') {
-  return `<nav class="signal-segment social-profile-tabs" aria-label="Your profile views">
-    <a href="#/profile" ${current === 'posts' ? 'aria-current="page"' : ''}>${icon('message',17)} ${uiMarkup("Posts")}</a>
-    <a href="#/saved" ${current === 'saved' ? 'aria-current="page"' : ''}>${icon('bookmark',17)} ${uiMarkup("Saved")}</a>
+  return `<nav class="social-profile-tabs" aria-label="${uiMarkup("Profile activity")}">
+    <a href="#/profile" ${current === 'posts' ? 'aria-current="page"' : ''}>${icon('message',17)} <span>${uiMarkup("Posts")}</span></a>
+    <a href="#/saved" ${current === 'saved' ? 'aria-current="page"' : ''}>${icon('bookmark',17)} <span>${uiMarkup("Saved")}</span></a>
   </nav>`;
 }
 
@@ -2101,19 +2141,21 @@ async function renderProfile(userId = '', activity = '') {
     replyRows = (await socialAction(currentUserId, 'profileReplies', { targetUid: activityUid }).catch(() => null))?.replies ?? null;
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
   }
-  let pinned = null;
+  let featured = [];
   if (!showReplies && profile?.uid && state.mode === 'firebase') {
     const pin = await socialAction(currentUserId, 'pinGet', { targetUid: profile.uid }).catch(() => null);
-    if (pin?.postId) pinned = await getPost(state.mode, pin.postId, { requireServer: true }).catch(() => null);
+    const ids = (pin?.postIds || [pin?.postId]).filter(Boolean).slice(0, 3);
+    featured = (await Promise.all(ids.map(id => getPost(state.mode, id, { requireServer: true }).catch(() => null))))
+      .filter(post => post && !post.hidden && post.status === 'published' && postBelongsToUser(post, profile.uid));
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
-    if (pinned?.hidden || pinned && pinned.status !== 'published') pinned = null;
   }
-  const posts = state.posts.filter(p => p.id !== pinned?.id && postBelongsToUser(p, profile?.uid || '') && isPublicProfileActivity(p));
+  const posts = state.posts.filter(p => !featured.some(post => post.id === p.id) && postBelongsToUser(p, profile?.uid || '') && isPublicProfileActivity(p));
   const displayName=profile?.fullName || profile?.displayName || 'Tefsen User';
   const handle=profile?.username ? '@'+String(profile.username).replace(/^@/,'') : '';
   const accountDate = timestampToDate(profile?.accountCreatedAtMillis || profile?.createdAt);
   const joined = accountDate ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(accountDate) : '';
   const school = profile?.university || profile?.school;
+  const bio = String(profile?.bio || '').trim();
   const stats = [['Posts', posts.length], ['Followers', profile?.followerCount], ['Following', profile?.followingCount]];
   const content = `${demoBanner()}<section class="social-profile">
     <div class="social-section-heading"><h1>${own?uiMarkup("Your profile"):uiMarkup("Profile")}</h1>${own?`<button class="social-icon-button" type="button" data-route="settings" aria-label="${uiMarkup("Settings")}">${icon('settings',22)}</button>`:''}</div>
@@ -2121,7 +2163,7 @@ async function renderProfile(userId = '', activity = '') {
     <div class="signal-panel social-profile-overview">
       <div class="social-profile-identity">${signalArtwork()}
         <div class="social-profile-top"><div class="social-profile-avatar">${avatar(profile,'lg')}</div>
-          <div><h2>${escapeHTML(displayName)} ${verifiedMark(profile?.verified,profile?.role)}</h2>
+          <div><h2>${escapeHTML(displayName)}${verifiedMark(profile?.verified,profile?.role)}${eclipseMark(profile)}</h2>
             ${handle ? `<p class="social-handle">${escapeHTML(handle)}</p>` : ''}
             ${joined ? `<p class="social-joined">Joined ${escapeHTML(joined)}</p>` : ''}
           </div>
@@ -2134,19 +2176,18 @@ async function renderProfile(userId = '', activity = '') {
             : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? "replies" : "posts"}</button>`}
         </div>
       </div>
-      <div class="social-profile-details">
-        ${school ? `<p class="social-school">${icon('globe',16)} ${escapeHTML(school)}</p>` : ''}
-        ${profile?.bio ? `<p class="social-bio">${escapeHTML(profile.bio)}</p>` : ''}
-        <div class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
-          .map(([label, value]) => `<span><strong>${formatCount(value)}</strong>${label}</span>`).join('')}</div>
-      </div>
+      ${bio || school ? `<div class="social-profile-details">
+        ${bio ? `<p class="social-bio">${escapeHTML(bio)}</p>` : ''}
+        ${school ? `<p class="social-school">${icon('globe',16)} <span>${escapeHTML(school)}</span></p>` : ''}
+      </div>` : ''}
+      <dl class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
+        .map(([label, value]) => `<div><dt>${uiMarkup(label)}</dt><dd>${formatCount(value)}</dd></div>`).join('')}</dl>
     </div>
-    ${own?`<button type="button" data-route="subscription" class="social-plus-card"><span>${icon('check',24)}</span><span><strong>Tefsen Verification</strong><small>Explore badges and longer posts.</small></span>${icon('arrow-right',20)}</button>`:''}
     ${publicReplies ? `<nav class="social-thread-tools" aria-label="${uiMarkup("Profile activity")}"><a class="social-secondary" href="#/${profilePath}" ${showReplies ? '' : 'aria-current="page"'}>${uiMarkup("Posts")}</a><a class="social-secondary" href="#/${profilePath}/replies" ${showReplies ? 'aria-current="page"' : ''}>${uiMarkup("Replies")}</a></nav>` : ''}
     <div class="social-feed-list" id="profile-public-activity">
       ${showReplies ? (replyRows === null ? `<p>Couldn’t load public replies.</p><button type="button" class="social-secondary" data-retry-profile-replies>${uiMarkup("Retry")}</button>` : replyRows.map(row => communityLinkCard(row, `Reply to ${row.authorName}`)).join('') || `<p>${uiMarkup("No public replies yet.")}</p>`) :
-        `${pinned ? `<section aria-label="${uiMarkup("Pinned post")}"><p class="social-subtle">${uiMarkup("Pinned post")}</p>${postCard(pinned)}</section>` : ''}
-        ${posts.length ? posts.map(postCard).join('') : pinned ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?`<button class="social-secondary" type="button" data-action="compose">Create your first post</button>`:''}</section>`}`}
+        `${featured.length ? `<section aria-label="${uiMarkup("Pinned post")}"><p class="social-subtle">${uiMarkup("Pinned post")}</p>${featured.map(postCard).join('')}</section>` : ''}
+        ${posts.length ? posts.map(postCard).join('') : featured.length ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?`<button class="social-secondary" type="button" data-action="compose">Create your first post</button>`:''}</section>`}`}
     </div>
   </section>`;
   renderShell(content,{right:false});
@@ -2162,7 +2203,7 @@ function followedConversationsMarkup(groups) {
       `data-notification="${escapeHTML(unread.id)}" data-notification-route="${escapeHTML(unread.route)}"` : `data-route="${route}"`}>
       <span class="notification21-icon">${icon('comment',18)}</span><span class="notification21-copy">
       <strong>${escapeHTML(group.authorName)}${group.count ? ' · ' + uiMarkup('{0} unread replies', group.count) : ''}</strong>
-      <p>${escapeHTML(group.text)}</p></span></button>`;
+      <span class="notification21-message">${escapeHTML(group.text)}</span></span></button>`;
   }).join('')}</div>`;
 }
 
@@ -2187,14 +2228,70 @@ async function handleProfileFollow(button) {
     }
   }
 }
+let allowanceTimer, membershipExpiryTimer, subscriptionVisit=0;
+function scheduleMembershipExpiry(){
+  clearTimeout(membershipExpiryTimer);
+  const viewer=state.user;
+  const member=membership(state.profile);
+  if (!viewer || !member.active) return;
+  membershipExpiryTimer=setTimeout(()=>{
+    if(state.user!==viewer)return;
+    if(membership(state.profile).active){scheduleMembershipExpiry();return;}
+    // Keep unsaved forms and the current selection when a subscription ends.
+    const field=modalRoot.querySelector('[data-compose-form] textarea[name="content"]');
+    if(field){
+      field.maxLength=getWebPostingPolicy(state.profile,{admin:adminCapability}).maxChars;
+      field.form.querySelector('[data-compose-count]').textContent=field.value.trim().length+' / '+field.maxLength;
+      field.form.querySelector('[data-compose-progress]').max=field.maxLength;
+    }
+    const card=root.querySelector('.settings25-plan');
+    if(card && !adminCapability){
+      card.querySelector('strong').textContent='Free';
+      card.querySelector('p').textContent='Your account currently uses the free plan.';
+    }
+  },Math.min(2147483647,member.expiresAt-Date.now()+1));
+}
+
 async function renderSubscription() {
-  const policy=getWebPostingPolicy(state.profile||{},{admin:adminCapability});
-  let usage={textPosts:0};
-  try{usage=await getDailyPostUsage(state.mode,state.user.uid)}catch{}
-  const isPlus=policy.subscribed===true;
-  const limit=Number.isFinite(policy.dailyTextPosts)?String(policy.dailyTextPosts):'Unlimited';
-  const content=`${demoBanner()}<section class="social-subscription"><div class="social-section-heading"><h1>Tefsen Verification</h1></div><div class="signal-panel social-plan">${signalArtwork()}<h2>${isPlus?uiMarkup("Active subscription"):"More room for your ideas"}</h2><p>Your current plan allows ${limit} text posts per day.</p><div class="social-plan-metrics"><span><strong>${usage.textPosts||0}</strong> Text posts today</span><span><strong>${limit}</strong> Daily text-post allowance</span></div><a class="social-plan-action" href="${isPlus?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${isPlus?"Manage on Google Play":"View Tefsen on Google Play"}</a><small>Google Play shows current prices and subscription terms.</small></div></section>`;
-  renderShell(content,{right:false});
+  clearTimeout(allowanceTimer);
+  const visit=++subscriptionVisit, viewer=state.user;
+  if (!viewer) return;
+  const current=()=>visit===subscriptionVisit && state.user===viewer && currentRoute()==='subscription';
+  const policy=()=>getWebPostingPolicy(state.profile,{admin:adminCapability});
+  if(!root.querySelector(".social-subscription"))renderShell('<section class="social-subscription" role="status">Checking membership…</section>',{right:false});
+  let usage=null;
+  try { usage=await getDailyPostUsage(state.mode,viewer.uid,policy().dailyTextPosts); }
+  catch { /* Never infer zero usage from failed or offline reads. */ }
+  if (!current()) return;
+  // Refresh the plan and the receipt count from the same server snapshot.
+  if (usage && state.mode==='firebase' && ['free','plus','pro'].includes(usage.tier)) {
+    const profile=normalizeUser({...state.profile,hasPremiumHSVerification:usage.tier!=='free',
+      subscriptionTier:usage.tier,subscriptionExpiryTime:usage.expiresAt},viewer.uid);
+    setState({profile});
+    scheduleMembershipExpiry();
+  }
+  const plan=policy();
+  const limit=usage?.limit ?? plan.dailyTextPosts;
+  const summary=usage ? `<span><strong>${usage.used}</strong> Posts in the last 24 hours</span>
+    <span><strong>${usage.remaining} / ${limit}</strong> Posts remaining</span>` :
+    '<span>Usage unavailable. Refresh when you’re online.</span>';
+  const next=usage?.nextSlotMs>0 ? `<p>Another post becomes available in about ${Math.ceil(usage.nextSlotMs/60000)} min.</p>` : '';
+  renderShell(`${demoBanner()}<section class="social-subscription">
+    <div class="social-section-heading"><h1>Tefsen Plus · Pro</h1></div>
+    <div class="signal-panel social-plan">${signalArtwork()}
+      <h2>Current plan · ${escapeHTML(plan.name)}</h2>
+      <p>Up to ${usage?.maxChars ?? plan.maxChars} characters per post and ${limit} posts in any 24 hours across devices.</p>
+      <div class="social-plan-metrics">${summary}</div>${next}
+      <p><strong>Tefsen Plus</strong> includes 1,000 characters per post, 40 posts per 24 hours and the Eclipse membership badge.</p>
+      <p><strong>Tefsen Pro</strong> includes three featured posts in total, analytics, templates, a scheduling calendar and exclusive designs in the Android app.</p>
+      <p>The checkmark is reserved for accounts reviewed by Tefsen.</p>
+      <a class="social-plan-action" href="${plan.subscribed?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${plan.subscribed?"Manage on Google Play":"View Tefsen on Google Play"}</a>
+      <button type="button" class="btn btn-secondary" data-sync-subscription>Refresh membership</button>
+      <small>Google Play shows current prices and subscription terms. Restore purchases in the Android app.</small>
+    </div></section>`,{right:false});
+  const expires=membership(state.profile).expiresAt-Date.now();
+  const wait=Math.min(usage?.refreshAfterMs ?? Infinity,expires>0 ? expires : Infinity);
+  if (Number.isFinite(wait)) allowanceTimer=setTimeout(()=>{if(current())renderSubscription();},Math.max(1000,Math.min(wait+100,2147483647)));
 }
 function settingsToggleMarkup(key, checked, label) {
   return `<button class="settings25-toggle ${checked ? 'active' : ''}" type="button" data-settings-toggle="${key}" aria-label="${escapeHTML(label)}" aria-pressed="${checked}"></button>`;
@@ -2283,7 +2380,7 @@ function renderSettings() {
 
   const overview = `
     <section class="${panelClass('overview')}" data-settings-panel="overview" role="tabpanel">
-      ${state.mode === 'firebase' ? `<article class="settings25-card"><div class="settings25-card-head"><h2>${uiMarkup("Your posts")}</h2></div><div class="social-thread-tools"><a class="social-secondary" href="#/library/scheduled">${uiMarkup("Scheduled posts")}</a><a class="social-secondary" href="#/library/archive">${uiMarkup("Archived posts")}</a></div></article>` : ''}
+      ${state.mode === 'firebase' ? `<article class="settings25-card"><div class="settings25-card-head"><h2><a href="#/library/drafts">${uiMarkup("My Writing")}</a></h2></div><p>${uiMarkup("Drafts, scheduled posts and archives")}</p></article>` : ''}
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>${uiMarkup("Account overview")}</h2><p>Your private account controls are kept separate from your public profile.</p></div><button class="btn btn-secondary" type="button" data-route="profile">${uiMarkup("Open public profile")}</button></div>
         <div class="settings25-identity">
@@ -2677,6 +2774,8 @@ const RETIRED_ROUTES = new Set([
 ]);
 
 function renderRoute() {
+  clearTimeout(allowanceTimer);
+  subscriptionVisit++;
   if (!authStatusKnown) return;
   let [route, param, param2, ...extra] = routeParts();
   if (route !== 'admin' || param !== 'activity') {
@@ -2716,7 +2815,7 @@ function renderRoute() {
     case 'saved': renderSavedCommunity(); break;
     case 'recent': void renderRecentlyViewed(); break;
     case 'collection': void renderSharedCollection(param, param2); break;
-    case 'library': if (['scheduled','archive'].includes(param)) void renderPostLibrary(param); else go('library/archive'); break;
+    case 'library': if (writingPages.has(param)) void renderPostLibrary(param); else go('library/drafts'); break;
     case 'notifications': renderNotifications(); break;
     case 'roundup': if (/^weekly_roundup_\d{4}-\d{2}-\d{2}$/.test(param || '')) void renderWeeklyRoundup(param); else go('notifications'); break;
     case 'messages': go('home'); break;
@@ -2748,13 +2847,29 @@ function composerDraftCopies(ownerId) { return feedPreference(ownerId, 'draftCop
 function updateComposerDraftList(form, ownerId) {
   const copies = composerDraftCopies(ownerId);
   form.querySelector('[data-draft-summary]').textContent = copies.length ? uiText('Drafts ({0})', copies.length) : uiText("Drafts");
-  form.querySelector('[data-draft-copies]').innerHTML = copies.length ? copies.map(({ id, copy }) =>
-    `<div class="social-thread-tools"><button type="button" class="social-secondary" data-load-draft-copy="${escapeHTML(id)}">${escapeHTML(copy.text.trim().slice(0, 100))}</button><button type="button" class="social-secondary" data-delete-draft-copy="${escapeHTML(id)}">${uiMarkup("Delete")}</button></div>`).join('') :
+  form.querySelector('[data-draft-copies]').innerHTML = draftRows(copies);
+}
+
+function refreshWritingDrafts() {
+  const uid = state.user?.uid;
+  const panel = root.querySelector('[data-writing-drafts]');
+  if (!panel || !uid || currentRoute() !== 'library' || routeParts()[1] !== 'drafts') return;
+  const active = loadDraft(localStorage, uid);
+  const started = hasWritingDraft({text:active, poll:storedPollDraft(localStorage, uid), options:feedPreference(uid,'draftOptions',{})});
+  panel.innerHTML = `<article class="panel"><div class="post-body">
+    <button class="social-secondary" type="button" data-action="compose">${uiMarkup(started ? 'Continue writing' : 'Write a post')}</button>
+    <p>${escapeHTML(active.slice(0,160))}</p></div></article>
+    <h2>${uiMarkup("Saved on this device")}</h2>${draftRows(composerDraftCopies(uid))}`;
+}
+
+function draftRows(copies) {
+  return copies.length ? copies.map(({ id, copy }) =>
+    `<div class="social-thread-tools"><button type="button" class="social-secondary" data-load-draft-copy="${escapeHTML(id)}">${escapeHTML(copy.text.trim().slice(0, 100) || uiText("Post options"))}</button><button type="button" class="social-secondary" data-delete-draft-copy="${escapeHTML(id)}">${uiMarkup("Delete")}</button></div>`).join('') :
     `<p>${uiMarkup("Use Save copy to keep a draft in this browser.")}</p>`;
 }
 
 function saveComposerDraftCopy(ownerId, copy) {
-  if (!copy.text.trim()) return true;
+  if (!hasWritingDraft(copy)) return true;
   const copies = composerDraftCopies(ownerId);
   if (copies.some(saved => JSON.stringify(saved.copy) === JSON.stringify(copy))) return true;
   if (copies.length >= 20) return false;
@@ -3026,7 +3141,7 @@ async function handleClick(event) {
       const scheduled = kind === 'scheduled';
       try {
         await socialAction(viewer.uid, scheduled ? 'cancelScheduledPost' : 'archivePost', { postId:data.libraryPost, ...(scheduled ? {} : { enabled:false }) });
-        if (viewer === state.user && currentRoute() === 'library') await renderPostLibrary(kind);
+        if (viewer === state.user && currentRoute() === 'library' && routeParts()[1] === kind) await renderPostLibrary(kind);
       } catch (error) { if (viewer === state.user) toast(humanError(error), 'error'); }
     });
     else if (data.archivePost && state.user) await withButton(command, async () => {
@@ -3184,8 +3299,11 @@ async function handleClick(event) {
   const routeEl = event.target.closest('[data-route]');
   const syncSubscription = event.target.closest('[data-sync-subscription]');
   if (syncSubscription) {
-    try { const profile = await getProfile(state.mode, state.user); state.profile = profile; toast("Subscription status synced.", 'success'); renderSubscription(); }
-    catch (error) { toast(humanError(error), 'error'); }
+    if(!state.user || syncSubscription.disabled)return;
+    syncSubscription.disabled=true;
+    try {
+      await renderSubscription();
+    } catch (error) { toast(humanError(error), "error"); } finally { syncSubscription.disabled=false; }
     return;
   }
   if (routeEl) {
@@ -3248,19 +3366,24 @@ async function handleClick(event) {
   }
   if (event.target.closest('[data-action="compose"]')) { openComposer(); return; }
   const draftAction = event.target.closest('[data-save-draft-copy], [data-load-draft-copy], [data-delete-draft-copy]');
-  if (draftAction?.form && state.user?.uid) {
+  if (draftAction && state.user?.uid && (draftAction.form || draftAction.closest('[data-writing-drafts]'))) {
     const form = draftAction.form;
-    if (form.dataset.submitting) return;
+    if (form?.dataset.submitting) return;
     const uid = state.user.uid;
     const copies = composerDraftCopies(uid);
-    const active = { text: form.elements.namedItem('content').value, poll: readPollEditor(form), options: readComposerOptions(form) };
+    const active = form
+      ? { text: form.elements.namedItem('content').value, poll: readPollEditor(form), options: readComposerOptions(form) }
+      : { text:loadDraft(localStorage, uid), poll:storedPollDraft(localStorage, uid), options:feedPreference(uid,'draftOptions',{}) };
     if (draftAction.dataset.deleteDraftCopy) {
+      if (!window.confirm(uiText('Delete saved draft?'))) return;
       if (!saveFeedPreference(uid, 'draftCopies', copies.filter(item => item.id !== draftAction.dataset.deleteDraftCopy))) {
         toast("Couldn’t delete that draft.", 'error'); return;
       }
+      if (!form) { refreshWritingDrafts(); return; }
       updateComposerDraftList(form, uid);
       form.querySelector('[data-draft-summary]').focus();
     } else {
+      if (!form && !copies.some(item => item.id === draftAction.dataset.loadDraftCopy)) { refreshWritingDrafts(); return; }
       if (!saveComposerDraftCopy(uid, active)) { toast("Couldn’t save this draft. Your browser can keep up to 20 copies.", 'error'); return; }
       const saved = copies.find(item => item.id === draftAction.dataset.loadDraftCopy)?.copy;
       if (saved) {
@@ -3645,7 +3768,8 @@ function syncLikeButtons(postId, active, count, pending = false) {
     button.classList.toggle('is-pending', pending);
     button.setAttribute('aria-pressed', String(active));
     button.disabled = pending;
-    button.innerHTML = `<span class="action-icon">${icon('heart',17)}</span><span class="action-count">${formatCount(count)}</span>`;
+    const label = button.querySelector('.action-count');
+    if (label) label.textContent = formatCount(count);
   });
 }
 
@@ -3963,13 +4087,30 @@ async function handleNotification(el) {
 }
 
 async function handleNotificationsMarkAll(button) {
-  const unread=state.notifications.filter(row=>!row.read);
-  await withButton(button,async()=>{
-    await markNotificationsRead(state.mode,state.user.uid,unread);
-    for(const row of unread) row.read=true;
-    setState({notifications:[...state.notifications],unreadCount:0});
-    await renderNotifications();
-  });
+  const actor = state.user;
+  const unread = state.notifications.filter(row => !row.read);
+  if (!actor || !unread.length) return;
+  try {
+    await withButton(button, async () => {
+      await markNotificationsRead(state.mode, actor.uid, unread);
+      if (state.user !== actor) return;
+      const readIds = new Set(unread.map(row => row.id));
+      const notifications = state.notifications.map(row => readIds.has(row.id) ? { ...row, read: true } : row);
+      setState({notifications, unreadCount: notifications.filter(row => !row.read).length});
+      if (currentRoute() !== 'notifications') {
+        const shell = root.querySelector('[data-social-shell]');
+        if (shell) refreshUnreadBadge(shell);
+        return;
+      }
+      if (routeParts()[1] === 'conversations') await renderNotifications();
+      else {
+        renderInbox(notifications.filter(row => row.category === 'activity'));
+        root.querySelector('.social-inbox-filters [aria-pressed="true"]')?.focus({ preventScroll: true });
+      }
+    });
+  } catch (error) {
+    if (state.user === actor) toast(humanError(error), 'error');
+  }
 }
 async function withButton(button, task, label = 'Please wait…') {
   if (!button) return task();
@@ -4141,6 +4282,8 @@ document.addEventListener('input', event => {
     const saved = state.user?.uid && saveDraft(localStorage,state.user.uid,field.value);
     if (state.mode === 'firebase') queueMentionSuggestions(field, state.user?.uid);
     const length = field.value.trim().length;
+    field.maxLength=getWebPostingPolicy(state.profile,{admin:adminCapability}).maxChars;
+    field.form.querySelector('[data-compose-progress]').max=field.maxLength;
     field.form.querySelector('[data-compose-count]').textContent = `${length} / ${field.maxLength}`;
     field.form.querySelector('[data-compose-progress]').value = length;
     field.form.querySelector('[data-compose-draft-status]').textContent = length

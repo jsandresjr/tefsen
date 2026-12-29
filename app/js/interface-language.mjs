@@ -1,4 +1,4 @@
-const languages = { en:'English', es:'Español', fr:'Français', pt:'Português', de:'Deutsch' };
+const languages = { en:'English', es:'Español', fr:'Français', pt:'Português', de:'Deutsch', si:'සිංහල', ta:'தமிழ்' };
 const preference = 'tefsen_interface_language';
 const postPreference = 'tefsen_post_translation_language';
 let catalog = {};
