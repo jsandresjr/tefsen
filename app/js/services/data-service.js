@@ -389,7 +389,9 @@ export async function getUserById(mode, userId, { fresh = false } = {}) {
   const reader = auth?.currentUser;
   const key = `${mode}:${reader?.uid || ''}:${userId}`;
   const cached = userProfileCache.get(key);
-  if (cached && !fresh && cached.expiresAt > Date.now()) return cached.request;
+  // Only share a fresh server read while it is pending for the same sign-in.
+  if (cached && cached.reader === reader && cached.expiresAt > Date.now() &&
+      (!fresh || (cached.pending && cached.fresh && cached.startedAt + 15000 > Date.now()))) return cached.request;
 
   if (mode === 'demo') {
     const user = DEMO_USERS.find(row => row.uid === userId || row.id === userId);
@@ -410,9 +412,10 @@ export async function getUserById(mode, userId, { fresh = false } = {}) {
       accountCreatedAtMillis: Number.isSafeInteger(raw.accountCreatedAtMillis) ? raw.accountCreatedAtMillis : null
     };
   })();
-  const entry = { request, expiresAt: Date.now() + 30000, profile:null };
+  const entry = { request, reader, fresh, pending:true, startedAt:Date.now(), expiresAt: Date.now() + 30000, profile:null };
+  if (userProfileCache.size >= 500) userProfileCache.delete(userProfileCache.keys().next().value);
   userProfileCache.set(key, entry);
-  request.then(profile => { entry.profile = profile; }, () => {
+  request.then(profile => { entry.pending = false; entry.profile = profile; }, () => {
     if (userProfileCache.get(key)?.request === request) userProfileCache.delete(key);
   });
   return request;
@@ -1269,6 +1272,7 @@ export async function searchAll(mode, term, category = null) {
   const postDocs = postsSnap?.docs.slice(0, SEARCH_POST_SCAN_LIMIT) || [];
 
   const users = userDocs
+    .filter(row => row.data().isActive !== false)
     .map(row => projectPublicUser(row.data(), row.id));
 
   const posts = postDocs

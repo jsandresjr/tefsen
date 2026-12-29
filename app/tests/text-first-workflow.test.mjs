@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   postLimits,validateTextPost,draftStorageKey,saveDraft,loadDraft,clearDraft,draftSubmissionId,finishDraftSubmission,
-  normalizeSearch,chooseSearchMode,recentSearchEntries,updatedRecentSearches,rankPeople,filterPosts,communityPostTitle,savedLibraryPosts,UNFILED_SAVED_FOLDER
+  normalizeSearch,chooseSearchMode,recentSearchEntries,updatedRecentSearches,boundedRead,rankPeople,filterPosts,communityPostTitle,savedLibraryPosts,UNFILED_SAVED_FOLDER
 } from '../js/services/text-first-workflow.mjs';
 import {avatarCropRect} from '../js/services/avatar-crop-math.mjs';
 import {validatePhotoSource,MAX_PROFILE_SOURCE_BYTES} from '../js/services/profile-photo-policy.mjs';
@@ -127,4 +127,29 @@ test('avatar crop always covers output and clamps drag/zoom',()=>{
   assert.equal(zoomed.x,0);
   assert.equal(zoomed.y,200-zoomed.height);
   assert.throws(()=>avatarCropRect(0,300,200));
+});
+
+test('search respects blocks on every account identifier and Unicode names', () => {
+  const rows = [
+    {uid:'one',fullName:'José'}, {id:'two',fullName:'José'},
+    {localUserId:'three',fullName:'José'}, {uid:'four',fullName:'José',isActive:false},
+    {uid:'five',fullName:'José'}
+  ];
+  assert.deepEqual(rankPeople(rows,'Jose\u0301',new Set(['one','two','three'])),[rows[4]]);
+  assert.deepEqual(rankPeople(rows,'jose',null),[]);
+  for (const name of ['සිතුම්','குமார்']) {
+    assert.equal(rankPeople([{fullName:name}],name)[0].fullName,name);
+    assert.equal(filterPosts([{body:name}],name).length,1);
+  }
+  assert.equal(filterPosts([{authorUsername:'Nila'}],'@nila').length,1);
+});
+
+test('a stalled profile or search read can time out and a fresh attempt can succeed', async () => {
+  let complete;
+  const slow = new Promise(resolve => { complete=resolve; });
+  await assert.rejects(boundedRead(slow,5),/timed out/);
+  const fresh = boundedRead(Promise.resolve('new'));
+  complete('old');
+  assert.equal(await fresh,'new');
+  await assert.rejects(boundedRead(Promise.reject(new Error('offline'))),/offline/);
 });

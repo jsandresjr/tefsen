@@ -99,7 +99,7 @@ export function finishDraftSubmission(storage, userId, attemptId, replyTo) {
   }
 }
 export function normalizeSearch(value) {
-  return String(value||'').trim().toLocaleLowerCase('en')
+  return String(value||'').trim().toLocaleLowerCase('en').normalize('NFC')
     .replace(/^@/,'').replace(/\s+/g,' ');
 }
 
@@ -126,7 +126,19 @@ export function updatedRecentSearches(entries, input, selectedMode) {
   return [{query, mode}, ...previous.filter(row => row.mode !== mode || normalizeSearch(row.query) !== key)].slice(0, 6);
 }
 
-export function rankPeople(rows,query) {
+// Read deadlines leave time for the user to retry. They never retry mutations.
+export async function boundedRead(request, ms = 15000) {
+  let timer;
+  try {
+    return await Promise.race([request, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Read timed out')), ms);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function rankPeople(rows,query,blocked = new Set()) {
   const term=normalizeSearch(query);
   if (!term) return [];
   const score=user => {
@@ -141,6 +153,8 @@ export function rankPeople(rows,query) {
     return Infinity;
   };
   return (Array.isArray(rows)?rows:[])
+    .filter(user => user && user.isActive !== false && blocked &&
+      ![user.uid,user.id,user.localUserId].some(id => id && blocked.has(id)))
     .map(user=>({user,rank:score(user)}))
     .filter(item=>Number.isFinite(item.rank))
     .sort((a,b)=>a.rank-b.rank || String(a.user.fullName||'').localeCompare(String(b.user.fullName||'')))
@@ -151,7 +165,7 @@ export function filterPosts(rows, query) {
   const term=normalizeSearch(query);
   if(!term) return [];
   return (Array.isArray(rows)?rows:[])
-    .filter(p=>[p.title,p.content,p.authorName].some(v=>normalizeSearch(v).includes(term)));
+    .filter(p=>[p.title,p.content,p.body,p.authorName,p.authorUsername].some(v=>normalizeSearch(v).includes(term)));
 }
 
 export const UNFILED_SAVED_FOLDER = '.';
