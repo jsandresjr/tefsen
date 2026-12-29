@@ -805,7 +805,7 @@ function renderShell(content, options = {}) {
           ${brandMark()}
         </button>
         <div class="topbar-actions">
-          <button class="icon-button" type="button" data-route="search" aria-label="${uiMarkup("Search people and posts")}">${icon('search',22)}</button>
+          <button class="icon-button" type="button" data-route="search" aria-keyshortcuts="Control+K Meta+K" title="${uiMarkup("Search people and posts")} (Ctrl/⌘ K)" aria-label="${uiMarkup("Search people and posts")}">${icon('search',22)}</button>
           <button class="icon-button" type="button" data-profile-menu aria-label="${uiMarkup("More options")}" aria-haspopup="menu" aria-expanded="${state.ui.profileMenu ? 'true' : 'false'}">${icon('more',22)}</button>
         </div>
       </header>
@@ -2012,11 +2012,13 @@ function answerCard(answer, parent, shareable, canPin, pinned, liked, closed, tr
 }
 
 async function refreshNotificationCenterData() {
-  if(!state.user?.uid) return buildNotificationCenterModel();
+  const actor = state.user;
+  if (!actor?.uid) return buildNotificationCenterModel();
   const [activityNotifications,readIds]=await Promise.all([
-    getNotifications(state.mode,state.user.uid).catch(()=>[]),
-    getSyncedNotificationReadIds(state.mode,state.user.uid).catch(()=>getNotificationReadIds(state.user.uid))
+    getNotifications(state.mode,actor.uid).catch(()=>[]),
+    getSyncedNotificationReadIds(state.mode,actor.uid).catch(()=>getNotificationReadIds(actor.uid))
   ]);
+  if (state.user !== actor) return buildNotificationCenterModel();
   const model=applyNotificationPreferences(buildNotificationCenterModel({
     activityNotifications,
     readIds
@@ -2076,7 +2078,8 @@ async function renderNotifications() {
 function renderInbox(activity, conversations = null) {
   const unread = activity.filter(item => !item.read);
   const visible = unreadAlertsOnly ? unread : activity;
-  const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>${uiMarkup("Notifications")}</h1></div>
+  const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>${uiMarkup("Notifications")}</h1>
+        <button type="button" class="social-icon-button" data-route="settings/notifications" aria-label="${uiMarkup("Notification preferences")}">${icon('settings',22)}</button></div>
       <div class="social-inbox-summary">
         <p role="status"><span>${icon('bell',18)}</span>${uiMarkup("{0} unread", unread.length)}</p>
         ${unread.length ? `<button type="button" data-notifications-mark-all>${uiMarkup("Mark all read")}</button>` : ''}
