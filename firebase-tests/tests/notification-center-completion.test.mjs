@@ -8,10 +8,11 @@ const rules = await readFile(new URL('../firestore.web-v1.test.rules', import.me
 const sw = await readFile(new URL('../../app/sw.js', import.meta.url), 'utf8');
 
 test('startup and refresh merge account-synced notification read IDs', () => {
-  assert.match(app, /getSyncedNotificationReadIds\(state\.mode, user\.uid\)/);
-  assert.match(app, /getSyncedNotificationReadIds\(state\.mode,state\.user\.uid\)/);
-  assert.match(app, /readIds:notificationReadIds/);
-  assert.match(app, /readIds,/);
+  assert.match(app, /const userId=user\.uid;[\s\S]*getSyncedNotificationReadIds\(state\.mode,userId\)/);
+  const refresh=app.slice(app.indexOf('async function refreshNotificationCenterData'),app.indexOf('function notificationIconName'));
+  assert.match(refresh,/getSyncedNotificationReadIds\(state\.mode,actor\.uid\)/);
+  assert.match(refresh,/if \(state\.user !== actor\) return buildNotificationCenterModel\(\);/);
+  assert.ok((app.match(/buildNotificationCenterModel\(\{\s*activityNotifications,\s*readIds\s*\}\)/g)||[]).length >= 2);
 });
 
 test('canonical and legacy notification queries are both loaded and merged', () => {
@@ -32,7 +33,7 @@ test('activity acknowledgement no longer performs a read-before-write', () => {
 });
 
 test('mark all uses the bulk acknowledgement path', () => {
-  assert.match(app, /markNotificationsRead\(state\.mode,state\.user\.uid,unread\)/);
+  assert.match(app, /markNotificationsRead\(state\.mode, actor\.uid, unread\)/);
   assert.match(app, /data-notifications-mark-all/);
 });
 

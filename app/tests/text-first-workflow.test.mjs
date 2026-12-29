@@ -26,7 +26,7 @@ test('recent searches keep six usable terms and remember each search category', 
 test('free/paid/admin limits and text guards',()=>{
   assert.deepEqual(postLimits({subscribed:false}),{maxChars:300,dailyPosts:20});
   assert.deepEqual(postLimits({subscribed:true}),{maxChars:1000,dailyPosts:40});
-  assert.equal(postLimits({admin:true}).dailyPosts,Infinity);
+  assert.equal(postLimits({admin:true}).dailyPosts,40);
   assert.equal(validateTextPost(' ',postLimits()).valid,false);
   assert.equal(validateTextPost('A'.repeat(300),postLimits()).valid,true);
   assert.equal(validateTextPost('A'.repeat(301),postLimits()).valid,false);

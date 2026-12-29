@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 const data = await readFile(new URL('../../app/js/services/data-service.js', import.meta.url), 'utf8');
 const schema = await readFile(new URL('../../app/js/config/schema.js', import.meta.url), 'utf8');
 const record = await readFile(new URL('../../app/js/services/public-profile-record-service.js', import.meta.url), 'utf8');
-const rules = await readFile(new URL('../../../firestore.rules', import.meta.url), 'utf8');
+const fixture = await readFile(new URL('../firestore.web-v1.test.rules', import.meta.url), 'utf8');
 const sw = await readFile(new URL('../../app/sw.js', import.meta.url), 'utf8');
 
 function block(startNeedle,endNeedle){
@@ -60,7 +60,17 @@ test('schema maps a dedicated public profile collection', () => {
   assert.match(schema,/publicProfiles: 'community_profiles'/);
 });
 
-test('live rules source makes account records private and rejects client community profile writes', () => {
+test('web rules restrict account reads and deny unmatched collections', () => {
+  assert.match(fixture,/match \/users\/\{uid\} \{[\s\S]*?allow read: if isOwner\(uid\) \|\| isAdmin\(\);/);
+  assert.match(fixture,/match \/\{document=\*\*\} \{\s+allow read, write: if false;/);
+});
+
+// The production rules are in the Android checkout, outside the standalone Pages repository.
+const rules = await readFile(new URL('../../../firestore.rules', import.meta.url), 'utf8').catch(error => {
+  if (error.code === 'ENOENT') return null;
+  throw error;
+});
+if (rules !== null) test('live rules source makes account records private and rejects client community profile writes', () => {
   assert.match(rules,/match \/users\/\{userId\} \{[\s\S]+?allow get: if isAdmin\(\) \|\| ownsUserDoc\(userId\)/);
   assert.match(rules,/match \/community_profiles\/\{userId\} \{\s+allow get: if signedIn\(\);\s+allow list: if signedIn\(\) && request\.query\.limit <= 300;\s+allow write: if false;/);
 });

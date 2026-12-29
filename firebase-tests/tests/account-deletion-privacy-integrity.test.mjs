@@ -34,7 +34,7 @@ test('canonical delete-account page explains verified request and self-service b
   assert.match(deleteCanonical,/Never send your password, one-time code, recovery code, or authentication token/i);
   assert.match(deleteCanonical,/Delete your post/);
   assert.match(deleteCanonical,/Remove your profile photo/);
-  assert.match(deleteCanonical,/post's uploaded image slots are cleaned up with the post/i);
+  assert.match(deleteCanonical,/Public posts in the current text-first composer contain text only\. Legacy Web attachments/i);
   assert.match(deleteCanonical,/does not automatically cancel a Google Play subscription/i);
 });
 
@@ -46,10 +46,10 @@ test('legacy delete-account URL redirects to canonical route',()=>{
 });
 
 test('Privacy Policy describes the same Web deletion request flow',()=>{
-  assert.match(privacyPolicy,/Last updated:<\/strong> September 23, 2026/);
+  assert.match(privacyPolicy,/Last updated:<\/strong> October 12, 2026/);
   assert.match(privacyPolicy,/Settings → Security → Account deletion/);
   assert.match(privacyPolicy,/verified request, not an immediate one-click browser action/i);
-  assert.match(privacyPolicy,/Self-service removal of an individual post or profile photo is separate/i);
+  assert.match(privacyPolicy,/Self-service removal of an individual public text post or profile photo is separate/i);
   assert.match(privacyPolicy,/Settings → Privacy also provides prefilled email actions/i);
   assert.doesNotMatch(privacyPolicy,/Open Tefsen → Profile → Settings → Delete Account/);
 });

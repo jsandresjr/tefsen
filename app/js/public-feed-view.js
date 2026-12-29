@@ -2,8 +2,8 @@ import { escapeHTML, icon } from './utils.js';
 import { languagePickerMarkup, uiText, uiMarkup } from './interface-language.mjs?v=92';
 import { mergePublicFeedPage, validPublicEntryId } from './services/public-feed-model.mjs?v=88';
 import { readPublicFeed } from './services/public-feed-service.js?v=88';
-import { communityPostTitle } from './services/text-first-workflow.mjs?v=87';
-import { brandMark, signalArtwork } from './signal-design.js';
+import { communityPostTitle } from './services/text-first-workflow.mjs?v=109';
+import { brandMark, signalArtwork } from './signal-design.js?v=108';
 import { topics, formatCommunityText } from './services/community-options.mjs?v=87';
 
 export function feedIntroMarkup(compact = false) {
@@ -86,7 +86,7 @@ export function createPublicFeedView(root) {
         <header class="public-topbar"><div class="public-topbar-inner">
           ${isThread
             ? `<a class="public-icon" href="#/home" aria-label="${uiMarkup("Back to feed")}">${icon('arrow-left', 22)}</a><h1>${uiMarkup("Thread")}</h1>`
-            : `<a class="public-brand" href="#/home">${brandMark()}<strong>Tefsen</strong></a>`}
+            : `<a class="public-brand" href="#/home">${brandMark()}</a>`}
           ${isThread ? `<button class="public-icon public-jump" data-guest-jump type="button" aria-label="${uiMarkup("Jump to replies")}" hidden>${icon('comment', 21)}</button>` : ''}
           <button class="public-icon public-appearance" type="button" data-open-appearance aria-label="${uiMarkup("Appearance")}">${icon('palette', 22)}</button>
           <a class="public-sign-in" href="#/sign-in${returnPath}">${uiMarkup("Sign in")}</a>

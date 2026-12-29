@@ -1,0 +1,10 @@
+# Publish Android verification with GitHub Pages.
+include:
+  - ".well-known"
+
+# Keep tests and development guides out of the published site.
+exclude:
+  - app/tests
+  - firebase-tests
+  - docs
+  - README.md

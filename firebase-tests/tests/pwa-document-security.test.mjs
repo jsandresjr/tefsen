@@ -55,7 +55,8 @@ test('runtime config is handled before navigation/static caching',()=>{
 test('HTML fallback is limited to navigation requests',()=>{
   const navigation=block('async function navigationResponse','async function staticAssetResponse');
   const staticAssets=block('async function staticAssetResponse',"self.addEventListener('install'");
-  assert.match(navigation,/caches\.match\('\.\/index\.html'\)/);
+  assert.match(navigation,/caches\.match\('\.\/offline\.html'\)/);
+  assert.doesNotMatch(staticAssets,/offline\.html/);
   assert.doesNotMatch(staticAssets,/index\.html/);
   assert.match(staticAssets,/caches\.match\(request\)/);
   assert.doesNotMatch(sw,/hit \|\| caches\.match\('\.\/index\.html'\)/);

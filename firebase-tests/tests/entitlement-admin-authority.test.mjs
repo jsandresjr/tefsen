@@ -30,18 +30,22 @@ test('data layer has no email-derived admin authority',()=>{
   assert.doesNotMatch(data,/function isAdminRole/);
 });
 
-test('posting policy accepts explicit trusted admin capability',()=>{
-  const block=sourceBlock(data,'export function getWebPostingPolicy','function utcDayKey');
-  assert.match(block,/\{ admin = false \}/);
-  assert.match(block,/if \(admin === true\)/);
-  assert.doesNotMatch(block,/profile\?\.role/);
+test('posting policy accepts explicit trusted admin capability',async()=>{
+  const { postingPolicy } = await import('../../app/js/services/membership.mjs');
+  const profile = { role:'admin', admin:true, verified:true };
+  assert.equal(postingPolicy(profile).dailyTextPosts,20);
+  assert.equal(postingPolicy(profile,{admin:'false'}).dailyTextPosts,20);
+  assert.equal(postingPolicy(profile,{admin:true}).dailyTextPosts,40);
+  assert.equal(postingPolicy(profile,{admin:true}).subscribed,false);
+  assert.match(data, /postingPolicy as getWebPostingPolicy/);
+  assert.doesNotMatch(data, /profile\?\.role\s*===\s*['"]admin/);
 });
 
 test('profile updates do not write identity authority fields',()=>{
   const block=sourceBlock(data,'export async function updateUserProfile','export async function removeProfilePhoto');
-  const payloadStart=block.indexOf('const payload = {');
-  const payloadEnd=block.indexOf('};',payloadStart);
-  const payload=block.slice(payloadStart,payloadEnd);
+  const payload=sourceBlock(block, 'const details = {};', 'let photo =');
+  assert.match(payload,/updateDoc\(userRef, \{ \.\.\.details, updatedAt: serverTimestamp\(\) \}\)/);
+  assert.doesNotMatch(payload,/\.\.\.data|Object\.assign\(details,\s*data|details\[|subscription|hasPremium/i);
   assert.doesNotMatch(payload,/uid:/);
   assert.doesNotMatch(payload,/email/);
   assert.doesNotMatch(payload,/role/);
@@ -59,7 +63,7 @@ test('app admin presentation uses custom-claim capability rather than profile ro
 
 test('composer uses trusted capability for displayed limits and a callable for live publishing',()=>{
   assert.match(app,/getWebPostingPolicy\(state\.profile\s*\|\|\s*\{\},\s*\{admin:adminCapability\}\)/);
-  assert.match(app,/publishCommunityPost\(user\.uid, postId, validation\.content, poll\)/);
+  assert.match(app,/publishCommunityPost\(user\.uid, postId, validation\.content, poll, options\)/);
 });
 
 test('settings admin state is explicitly authorization-driven',()=>{
@@ -71,8 +75,9 @@ test('settings admin state is explicitly authorization-driven',()=>{
 test('Web subscription page does not hard-code price or promotional trial eligibility',()=>{
   assert.doesNotMatch(app,/\$2\.99/);
   assert.doesNotMatch(app,/3-day free trial/i);
-  assert.match(app,/Price shown in Google Play/);
-  assert.match(app,/Google Play is the authority for current price, taxes, trial or promotional eligibility/);
+  assert.doesNotMatch(app,/\$\d+\.\d\d/);
+  assert.match(app,/Google Play shows current prices and subscription terms/);
+  assert.match(app,/Restore purchases in the Android app/);
 });
 
 test('legacy trial DOM patch stays deleted and unloaded',async()=>{

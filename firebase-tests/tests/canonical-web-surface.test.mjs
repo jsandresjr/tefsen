@@ -47,9 +47,10 @@ test('repository root has no alternate public app/service directory', async () =
 
 test('public homepage links to the one canonical authenticated app', async () => {
   const home = await readFile(new URL('index.html', rootUrl), 'utf8');
-  assert.match(home, /href="app\//);
-  assert.match(home, /href="app\/#\/opportunities"/);
-  assert.match(home, /src="js\/home\.js/);
+  const links = [...home.matchAll(/href="([^"]*app\/[^"]*)"/g)].map(m => m[1]);
+  assert.ok(links.includes('/app/#/home'));
+  for (const href of links) assert.ok(href.startsWith('/app/#/'), href);
+  assert.doesNotMatch(home, /#\/opportunities|src="\/?js\/home\.js/);
   assert.doesNotMatch(home, /src="app\.js"/);
   assert.doesNotMatch(home, /js\/main\.js/);
 });

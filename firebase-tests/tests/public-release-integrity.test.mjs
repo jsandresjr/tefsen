@@ -66,14 +66,18 @@ test('sitemap contains only canonical indexable public pages',()=>{
     'https://www.tefsen.com/founder.html',
     'https://www.tefsen.com/privacy-policy/',
     'https://www.tefsen.com/terms.html',
-    'https://www.tefsen.com/delete-account/'
+    'https://www.tefsen.com/delete-account/',
+    'https://www.tefsen.com/child-safety/'
   ]);
   assert.doesNotMatch(sitemap,/privacy\.html/);
   assert.doesNotMatch(sitemap,/delete-account\.html/);
   assert.doesNotMatch(sitemap,/https:\/\/www\.tefsen\.com\/app\//);
 });
 
-test('indexable sitemap pages expose matching canonical URLs',()=>{
+test('indexable sitemap pages expose matching canonical URLs',async ()=>{
+  const safety = await read('child-safety/index.html');
+  assert.equal(canonical(safety),'https://www.tefsen.com/child-safety/');
+  assert.doesNotMatch(safety, /name="robots"[^>]*noindex/i);
   assert.equal(canonical(home),'https://www.tefsen.com/');
   assert.equal(canonical(founder),'https://www.tefsen.com/founder.html');
   assert.equal(canonical(privacyCanonical),'https://www.tefsen.com/privacy-policy/');
@@ -89,9 +93,9 @@ test('legacy privacy and deletion routes remain redirects only',()=>{
 });
 
 test('public and app navigation use canonical privacy route directly',()=>{
-  assert.match(home,/href="privacy-policy\/">Privacy Policy<\/a>/);
+  assert.match(home,/href="\/privacy-policy\/">Privacy Policy<\/a>/);
   assert.doesNotMatch(home,/href="privacy\.html"/);
-  assert.match(terms,/href="privacy-policy\//);
+  assert.match(terms,/href="\/privacy-policy\//);
   assert.doesNotMatch(terms,/href="privacy\.html"/);
   assert.match(app,/href="\.\.\/privacy-policy\//);
   assert.doesNotMatch(app,/href="\.\.\/privacy\.html"/);
@@ -157,4 +161,45 @@ test('README distinguishes canonical routes from legacy redirects',()=>{
 test('PWA cache remains newer than the Step 39 release baseline',()=>{
   const version=Number(sw.match(/tefsen-web-shell-v(\d+)/)?.[1] || 0);
   assert.ok(version >= 65, `Expected PWA cache version >= 65, received ${version}`);
+});
+
+test('public icons and installed web app use one Eclipse design', async () => {
+  const icon = await readFile(new URL('assets/tefsen-logo.png', rootUrl));
+  assert.equal(icon.readUInt32BE(16),512);
+  assert.equal(icon.readUInt32BE(20),512);
+  for (const path of ['assets/favicon.png','app/assets/tefsen-launcher.png']) {
+    assert.deepEqual(await readFile(new URL(path, rootUrl)), icon);
+  }
+  const mark = await read('app/js/signal-design.js');
+  const launcher = JSON.parse(manifest).icons[0].src;
+  assert.ok(mark.includes(launcher));
+  assert.ok(appIndex.includes(launcher));
+  assert.ok(sw.includes('./'+launcher));
+  assert.match(home,/class="wordmark"[^>]*><img [^>]*tefsen-logo[.]png/);
+});
+
+test('homepage introduces the app, membership and free public feed',async()=>{
+  for(const anchor of ['features','plans','contact']) assert.ok(home.includes('id="'+anchor+'"'));
+  assert.match(home,/href="\/app\/#\/home"/);
+  assert.match(home,/play\.google\.com\/store\/apps\/details\?id=com\.tefsen\.app/);
+  for (const term of ['Tefsen Plus','Tefsen Pro','first reply','Restore purchase','any 24 hours','Eclipse membership badge']) {
+    assert.ok(home.includes(term),term);
+  }
+  assert.equal(await exists('css/eclipse-home.css'),true);
+});
+
+test('PWA includes the membership module and every local cached script',async()=>{
+  const shell=sw.match(/const SHELL = \[([\s\S]*?)\];/)[1];
+  assert.match(shell,/services\/membership\.mjs/);
+  const modules=[...shell.matchAll(/'\.\/(js\/[^']+)'/g)].map(m=>m[1]);
+  for(const name of modules)assert.equal(await exists('app/'+name.split('?')[0]),true,name);
+  for(const name of ['js/app.js','js/services/membership.mjs','js/services/data-service.js','js/services/settings-service.js']){
+    const code=await read('app/'+name);
+    for(const [,spec] of code.matchAll(/from ['"](\.[^'"]+)['"]/g)){
+      const file=new URL(spec,'https://test.invalid/'+name);
+      if (/membership|text-first-workflow|settings-service|data-service|community-write-service/.test(spec)) {
+        assert.ok(modules.includes(file.pathname.slice(1)+file.search),name+' → '+spec);
+      }
+    }
+  }
 });

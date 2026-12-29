@@ -1,8 +1,5 @@
 export function brandMark() {
-  return `<svg class="brand-signal" aria-hidden="true" viewBox="0 0 64 64" width="34" height="34">
-    <path d="M17.5 24H41.5 M29 15V35.5C29 41 31.6 44 36 44" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
-    <path d="M49 43a4 4 0 1 0-8 0a4 4 0 1 0 8 0" fill="currentColor"/>
-  </svg>`;
+  return '<img class="brand-signal" src="assets/tefsen-launcher.png?v=108" alt="Tefsen" width="34" height="34">';
 }
 
 export function signalArtwork(live = false) {

@@ -19,19 +19,17 @@ test('Web shell has no active Messages navigation or message forms',async()=>{
   assert.doesNotMatch(app,/\['messages',\s*'Messages'/);
   assert.doesNotMatch(app,/data-message-form/);
   assert.doesNotMatch(app,/data-message-user/);
-  assert.doesNotMatch(app,/data-conversation/);
+  assert.doesNotMatch(app,/data-conversation(?!-options\b)/);
   assert.doesNotMatch(app,/data-messages-back/);
   assert.doesNotMatch(app,/renderMessages\s*\(/);
   assert.doesNotMatch(app,/handleStartConversation\s*\(/);
   assert.doesNotMatch(app,/handleMessage\s*\(/);
 });
 
-test('legacy messages route resolves to an explicit unavailable page',async()=>{
+test('legacy messages routes redirect home without opening a private inbox',async()=>{
   const app=await source('../../app/js/app.js');
-  assert.match(app,/case 'messages': renderPrivateMessagingUnavailable\(\); break;/);
-  assert.match(app,/function renderPrivateMessagingUnavailable\(\)/);
-  assert.match(app,/Private messages are not available on Tefsen Web/);
-  assert.match(app,/Open Community/);
+  assert.match(app,/case 'messages': go\('home'\); break;/);
+  assert.doesNotMatch(app,/renderPrivateMessagingUnavailable/);
 });
 
 test('data service no longer exports fake conversation APIs',async()=>{

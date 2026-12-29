@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildNotificationCenterModel,
+  groupNotificationsByDate,
   normalizeActivityNotification
 } from '../../app/js/services/notification-service.js';
 
@@ -31,6 +32,21 @@ test('activity stays deduplicated and acknowledged across inbox refreshes', () =
   assert.deepEqual(model.items.map(item => item.id), ['activity:like', 'activity:reply']);
   assert.equal(model.unreadCount, 1);
   assert.equal(model.items[1].read, true);
+});
+
+test('inbox dates use the reader’s calendar and keep undated alerts last', () => {
+  const { items } = buildNotificationCenterModel({ activityNotifications: [
+    { id: 'unknown', type: 'reply', createdAt: 'invalid' },
+    { id: 'evening', type: 'reply', createdAt: '2026-12-07T02:00:00Z' },
+    { id: 'morning', type: 'reply', createdAtMillis: Date.parse('2026-12-06T18:00:00Z') },
+    { id: 'next-day', createdAt: '2026-12-07T12:00:00Z', read: true },
+  ] });
+  const groups = groupNotificationsByDate(items, 'en-US', 'America/New_York');
+  assert.deepEqual(groups.map(({ date, items }) => [date, items.map(item => item.id)]), [
+    ['Dec 7, 2026', ['activity:next-day']],
+    ['Dec 6, 2026', ['activity:evening', 'activity:morning']],
+    [null, ['activity:unknown']],
+  ]);
 });
 
 test('mentions open a safe reply target in a post', () => {

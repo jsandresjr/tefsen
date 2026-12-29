@@ -1,3 +1,4 @@
+import {membership} from './membership.mjs';
 const SETTINGS_SCHEMA_VERSION = 2;
 
 export const APPEARANCE_OPTIONS = [
@@ -108,7 +109,8 @@ export function authProviderLabel(user = {}) {
 export function buildSettingsModel({ profile = {}, user = {}, settings = {}, adminAuthorized = false } = {}) {
   const normalized = normalizeUserSettings(settings);
   const admin = adminAuthorized === true;
-  const subscribed = Boolean(profile.subscriptionActive) && !admin;
+  const member = membership(profile);
+  const subscribed = member.active && !admin;
   return {
     settings: normalized,
     identity: {
@@ -118,7 +120,7 @@ export function buildSettingsModel({ profile = {}, user = {}, settings = {}, adm
       emailVerified: user.emailVerified === true
     },
     plan: {
-      label: admin ? 'Admin Full Access' : subscribed ? 'Tefsen Verification' : 'Free',
+      label: admin ? 'Admin Full Access' : member.plan,
       admin,
       subscribed
     },
