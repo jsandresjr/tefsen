@@ -1,30 +1,7 @@
-/* Step 25 — Settings, account and subscription control center */
-
-.settings25-page{display:grid;gap:18px}
-.settings25-hero{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;
-  padding:24px;border:1px solid var(--v3-line);border-radius:24px;
-  background:var(--tefsen-surface);
-}
-.settings25-hero-main{display:flex;gap:16px;align-items:center;min-width:0}
-.settings25-hero-copy{min-width:0}
-.settings25-hero-copy span{display:block;color:var(--tefsen-accent);font-size:11px;font-weight:850;letter-spacing:.12em}
-.settings25-hero-copy h1{margin:5px 0 6px;font-size:clamp(28px,4vw,42px);letter-spacing:-.045em}
-.settings25-hero-copy p{margin:0;color:var(--v3-muted);line-height:1.55}
-.settings25-hero-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
-.settings25-grid{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
-.settings25-nav{
-  position:sticky;top:calc(var(--top) + 18px);display:grid;gap:6px;padding:8px;
-  border:1px solid var(--v3-line);border-radius:18px;background:var(--tefsen-surface)
-}
-.settings25-nav button{
-  min-height:44px;border:0;border-radius:12px;padding:0 12px;background:transparent;
-  color:var(--tefsen-muted);text-align:left;font-weight:760;cursor:pointer
-}
-.settings25-nav button:hover{background:var(--tefsen-raised);color:var(--tefsen-text)}
-.settings25-nav button.active{background:var(--tefsen-container);color:var(--tefsen-on-container)}
-.settings25-panel{display:none}
-.settings25-panel.active{display:grid;gap:16px}
+.settings25-page { display:grid; gap:16px; }
+.settings25-theme-choice .appearance-swatch { width:38px; height:38px; }
+.settings25-page .settings25-toggle.active { background:var(--tefsen-container); border-color:var(--tefsen-accent); }
+.settings25-page .settings25-theme-choice.active { background:var(--tefsen-container); border-color:var(--tefsen-accent); }
 .settings25-card{
   padding:20px;border:1px solid var(--v3-line);border-radius:20px;
   background:var(--tefsen-surface)
@@ -58,8 +35,6 @@
 .settings25-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .settings25-form .field small{display:block;margin-top:6px;color:var(--tefsen-muted);line-height:1.45}
 .settings25-status{display:inline-flex;align-items:center;gap:7px;width:max-content;padding:6px 9px;border-radius:999px;border:1px solid var(--v3-line);font-size:11px;font-weight:800;color:var(--tefsen-muted)}
-.settings25-status.good{color:#8fe2ae;border-color:rgba(124,224,165,.22);background:rgba(124,224,165,.05)}
-.settings25-status.warn{color:#f0c86d;border-color:rgba(240,200,109,.22);background:rgba(240,200,109,.05)}
 .settings25-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
 .settings25-list li{display:flex;gap:9px;color:var(--tefsen-muted);line-height:1.45}
 .settings25-list li::before{content:"✓";color:var(--tefsen-accent);font-weight:900}
@@ -68,41 +43,12 @@
 .settings25-privacy-box>span{display:block;margin-bottom:10px;font-size:10px;font-weight:850;letter-spacing:.1em;color:var(--tefsen-muted)}
 .settings25-security-note{padding:13px 14px;border-radius:14px;background:var(--tefsen-container);border:1px solid var(--tefsen-border);color:var(--tefsen-on-container);line-height:1.5}
 .settings25-danger{border-color:var(--tefsen-border);background:var(--tefsen-error-surface)}
-.settings25-danger .btn-danger{white-space:nowrap}
-.settings25-plan{display:flex;justify-content:space-between;gap:18px;align-items:center}
-.settings25-plan strong{font-size:22px;letter-spacing:-.03em}
-.settings25-plan p{margin:5px 0 0}
+
 .settings25-saved{min-height:20px;color:var(--tefsen-accent);font-size:12px;font-weight:750}
 
-@media (max-width:900px){
-  .settings25-grid{grid-template-columns:1fr}
-  .settings25-nav{position:static;display:flex;overflow-x:auto}
-  .settings25-nav button{white-space:nowrap}
-}
-@media (max-width:680px){
-  .settings25-hero{grid-template-columns:1fr}
-  .settings25-hero-actions{justify-content:flex-start}
-  .settings25-identity,.settings25-form-grid,.settings25-privacy-grid{grid-template-columns:1fr}
-  .settings25-row,.settings25-plan{align-items:flex-start}
-}
-@media (max-width:480px){
-  .settings25-hero,.settings25-card{padding:16px;border-radius:18px}
-  .settings25-hero-main{align-items:flex-start}
-  .settings25-row{gap:14px}
-}
-
-
-/* Appearance selector */
-.settings25-theme-options{
-  display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:10px;
-  margin:2px 0 14px;
-}
 .settings25-theme-choice{
   min-width:0;
-  display:grid;
-  grid-template-columns:38px minmax(0,1fr);
+  display:flex;
   gap:11px;
   align-items:center;
   padding:11px;
@@ -121,7 +67,57 @@
 .settings25-theme-choice>span:last-child{min-width:0}
 .settings25-theme-choice b{display:block;color:var(--v3-text)}
 .settings25-theme-choice small{display:block;margin-top:3px;color:var(--v3-muted);font-size:10px;line-height:1.3}
-.settings25-language-fact{margin-top:0}
-@media(max-width:720px){
-  .settings25-theme-options{grid-template-columns:1fr}
+/* Linked settings sections keep navigation and browser history in sync. */
+.tefsen-text-social .settings25-page { grid-template-columns:minmax(0,1fr); gap:0; }
+html.tefsen-v2 .tefsen-text-social .settings25-nav {
+  display:flex; flex-wrap:wrap; position:static; gap:5px; padding:5px; border-radius:18px;
+  margin-bottom:16px; border:1px solid var(--social-border) !important; background:var(--social-surface) !important; overflow:visible;
 }
+.settings25-nav a {
+  display:grid; place-items:center; padding:8px 12px; flex:1 1 auto; text-align:center; min-height:44px;
+  min-width:0; font-size:.94rem; color:var(--tefsen-muted); border-radius:13px; text-decoration:none; font-weight:580; overflow-wrap:anywhere;
+}
+.settings25-nav a:hover { background:var(--tefsen-raised); }
+.settings25-nav a[aria-current] { color:var(--tefsen-on-container); background:var(--tefsen-container); font-weight:710; }
+.tefsen-text-social .settings25-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+html.tefsen-v2 .tefsen-text-social .settings25-card { padding:22px; box-shadow:none !important; min-width:0; overflow-wrap:anywhere; }
+html.tefsen-v2 .tefsen-text-social .settings25-card h2 { font-size:1.15rem; line-height:1.26; letter-spacing:-.018em; margin:0; }
+.settings25-page .settings25-card p { font-size:.92rem; line-height:1.5; }
+.settings25-page .settings25-card > p:last-child { margin-bottom:0; }
+.settings25-page .settings25-card-head, .settings25-page .settings25-row { align-items:center; flex-wrap:wrap; gap:14px; }
+.settings25-page .settings25-row-copy, .settings25-page .settings25-card-head > div { flex:1 1 68%; }
+.settings25-page .settings25-row:last-child { padding-bottom:2px; }
+.settings25-page .settings25-row .settings25-status { max-width:100%; }
+.settings25-page .settings25-card .btn { white-space:normal; max-width:100%; text-align:center; gap:7px; }
+.settings25-page .account-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+.settings25-page .settings25-security-note { font-size:.91rem; }
+.settings25-page .settings25-identity, .settings25-page .settings25-form-grid, .settings25-page .settings25-privacy-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:12px;
+}
+.settings25-page .settings25-fact, .settings25-page .settings25-form-grid > *, .settings25-page .settings25-privacy-box { min-width:0; }
+.settings25-page .settings25-fact strong { font-weight:600; font-size:.94rem; }
+.settings25-page .settings25-fact small, .settings25-page .settings25-privacy-box > span {
+  font-size:.84rem; font-weight:550; text-transform:none; letter-spacing:0;
+}
+.settings25-page .settings25-privacy-box > span { color:var(--tefsen-text); font-weight:700; font-size:1rem; }
+.settings25-page .account-identity { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:20px; }
+.settings25-page .account-identity > div:not(.avatar) { flex:1; min-width:min(110px,100%); }
+.settings25-page .account-identity .avatar { width:64px; height:64px; flex:none; }
+.settings25-page .account-identity p { margin:3px 0 0; }
+.settings25-page .account-summary h2 { font-size:1.35rem; }
+html.tefsen-v2 .tefsen-text-social .settings25-page .account-summary { padding-bottom:0; }
+html.tefsen-v2 .tefsen-text-social .settings25-page .account-links { padding-block:0; }
+.account-link { display:flex; align-items:center; gap:14px; padding:18px 0; color:var(--tefsen-text); font-size:1rem; font-weight:620; text-decoration:none; }
+.account-link + .account-link { border-top:1px solid var(--tefsen-border); }
+.account-link small { display:block; font-size:.87rem; font-weight:450; color:var(--tefsen-muted); margin-top:4px; }
+.account-link svg { flex:none; color:var(--tefsen-accent); }
+.account-link svg:last-child { margin-inline-start:auto; color:var(--tefsen-muted); }
+.account-link:hover, .account-link:hover svg:last-child { color:var(--tefsen-accent); }
+.settings25-page .settings25-theme-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:10px; }
+.settings25-page button.settings25-theme-choice { display:flex; align-items:center; gap:12px; padding:12px; border-radius:15px; text-align:start; min-width:0; }
+.settings25-page .appearance-swatch { flex:none; }
+.settings25-page .settings25-theme-choice b { font-size:.94rem; font-weight:640; }
+.settings25-page .settings25-theme-choice small { font-size:.82rem; font-weight:430; line-height:1.32; display:block; margin-top:3px; }
+.settings25-page .settings25-theme-choice.active::after { content:"✓"; margin-inline-start:auto; font-size:1.08rem; }
+.settings25-page .settings25-language-fact { margin-top:16px; }
+.settings25-page .settings25-fact select { width:100%; max-width:100%; }

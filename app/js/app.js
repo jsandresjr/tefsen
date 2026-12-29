@@ -1,5 +1,5 @@
 import {membership} from './services/membership.mjs';
-import { writingPages, writingHeading, hasWritingDraft } from './my-writing.mjs';
+import { writingPages, writingHeading, hasWritingDraft } from './my-writing.mjs?v=111';
 import { initFirebase, appCheck, auth } from './firebase-client.js';
 import { setInterfaceLanguage, languagePickerMarkup, preferredPostTranslationLanguage, rememberPostTranslationLanguage,
   uiText, uiMarkup } from './interface-language.mjs?v=92';
@@ -368,14 +368,14 @@ async function renderTopic(topic, next = false, retryFollowing = false) {
     routeParts()[1] === topic && (routeParts()[2] === 'unanswered') === unanswered;
   const render = () => {
     const entries = visit.page?.entries || [];
-    const content = `<div class="social-section-heading"><h1>${uiMarkup(topics[topic])}</h1></div>${topicsMenu()}
+    const content = `<div class="social-section-heading topic-heading"><h1>${uiMarkup(topics[topic])}</h1></div>${topicsMenu()}
       <nav class="signal-segment" aria-label="${uiMarkup("Topic posts")}"><a href="#/topic/${topic}" ${!unanswered ? 'aria-current="page"' : ''}>${uiMarkup("Latest")}</a>
         <a href="#/topic/${topic}/unanswered" ${unanswered ? 'aria-current="page"' : ''}>${uiMarkup("Unanswered")}</a></nav>
       ${viewer ? `<button type="button" class="social-secondary" data-follow-topic="${topic}" ${visit.following == null ? 'disabled' : ''}>${visit.following ? 'Unfollow topic' : 'Follow topic'}</button>` : ''}
       ${viewer && state.mode === 'firebase' ? `<span data-topic-mute-control="${topic}">${topicMuteButton(topic)}</span>` : ''}
       ${visit.followError && !visit.busy ? `<p role="status">Couldn’t check whether you follow this topic.</p><button type="button" class="social-secondary" data-retry-topic-follow>Retry follow status</button>` : ''}
       ${weeklyPromptMarkup(visit.prompt, topic)}
-      <div class="social-feed-list">${entries.map(post => `<article class="panel"><div class="post-body"><strong>${escapeHTML(post.authorName)}</strong>${postBodyMarkup(post.body, post.spoiler)}<a href="#/post/${post.id}">${uiMarkup("Open conversation")}</a></div></article>`).join('')}</div>
+      <div class="social-feed-list topic-posts">${entries.map(post => `<article class="panel"><div class="post-body"><strong>${escapeHTML(post.authorName)}</strong>${postBodyMarkup(post.body, post.spoiler)}<a href="#/post/${post.id}">${uiMarkup("Open conversation")}</a></div></article>`).join('')}</div>
       ${visit.error ? `<p role="status">Couldn’t load this topic.</p><button class="social-secondary" data-retry-topic>${uiMarkup("Retry")}</button>` : visit.busy ? `<p role="status">Loading posts…</p>` : !entries.length && !visit.page?.next ? `<p>${unanswered ? "No unanswered posts in this topic." : "No posts in this topic yet."}</p>` : ''}
       ${visit.page?.next && !visit.busy && !visit.error ? `<button class="social-secondary" data-load-topic>${uiMarkup("Load more")}</button>` : ''}`;
     if (viewer) renderShell(content, {right:false});
@@ -794,7 +794,8 @@ function renderShell(content, options = {}) {
   }
   const showProfileActive = (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
   const entering = lastRenderedRoute && lastRenderedRoute !== route;
-  const targetScroll=lastRenderedRoute===route?window.scrollY:(scrollByRoute.get(route)||0);
+  const resetScroll = ['settings','profile','library','topic'].includes(route);
+  const targetScroll = resetScroll ? 0 : lastRenderedRoute === route ? window.scrollY : (scrollByRoute.get(route) || 0);
   if(lastRenderedRoute && lastRenderedRoute!==route)scrollByRoute.set(lastRenderedRoute,window.scrollY);
   lastRenderedRoute=route;
   root.innerHTML = `
@@ -1346,7 +1347,7 @@ async function renderSavedCommunity() {
     savedLibrarySource = loaded.posts || [];
     if (!library() || library().dataset.libraryLanguage !== language) {
       renderShell(`${demoBanner()}<section class="social-saved" data-saved-library="${escapeHTML(viewer)}" data-library-language="${escapeHTML(language)}">
-        <div class="social-section-heading saved-library-heading"><h1>${uiMarkup("Saved posts")}</h1><span class="saved-library-count" data-saved-count role="status"></span></div>${profileTabs('saved')}
+        <div class="social-section-heading saved-library-heading"><h1>${uiMarkup("Saved posts")}</h1><span class="saved-library-count" data-saved-count role="status"></span></div>${profileActivityNav('profile/'+encodeURIComponent(viewer), true, state.mode==='firebase' && state.profile?.isPrivate !== true, false, true)}
         <div class="social-folder-controls saved-library-filters">
           <label>${uiMarkup("Search your library")} <input class="input" type="search" data-saved-search value="${escapeHTML(savedSearch)}" placeholder="${uiMarkup('Post text, name, or note')}"></label>
           <label>${uiMarkup("Sort by")} <select class="select" data-saved-sort>
@@ -2080,7 +2081,7 @@ function inboxDateMarkup(notifications) {
 async function renderNotifications() {
   const userId = state.user?.uid;
   const conversations = routeParts()[1] === 'conversations';
-  renderShell(`<div class="social-notifications"><h1>${uiMarkup("Notifications")}</h1><p class="social-subtle">Loading community activity…</p></div>`,{right:false});
+  renderShell(`<div class="social-notifications"><h1>${uiMarkup("Alerts")}</h1><p class="social-subtle">Loading alerts…</p></div>`,{right:false});
   try {
     const [model, result] = await Promise.all([refreshNotificationCenterData(),
       conversations && state.mode === 'firebase' ? socialAction(userId, 'followedConversations') : null]);
@@ -2090,14 +2091,14 @@ async function renderNotifications() {
     renderInbox(activity, conversations ? groupFollowedConversations(result?.posts || [], activity) : null);
   } catch (error) {
     console.error(error);
-    if (state.user?.uid === userId && currentRoute() === 'notifications') renderShell(`<section class="social-empty"><h2>Notifications unavailable</h2><button class="social-secondary" type="button" data-inbox-retry>Retry inbox</button></section>`,{right:false});
+    if (state.user?.uid === userId && currentRoute() === 'notifications') renderShell(`<section class="social-empty"><h2>Alerts unavailable</h2><button class="social-secondary" type="button" data-inbox-retry>Try again</button></section>`,{right:false});
   }
 }
 
 function renderInbox(activity, conversations = null) {
   const unread = activity.filter(item => !item.read);
   const visible = unreadAlertsOnly ? unread : activity;
-  const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>${uiMarkup("Notifications")}</h1>
+  const content = `${demoBanner()}<section class="social-notifications"><div class="social-section-heading"><h1>${uiMarkup("Alerts")}</h1>
         <button type="button" class="social-icon-button" data-route="settings/notifications" aria-label="${uiMarkup("Notification preferences")}">${icon('settings',22)}</button></div>
       <div class="social-inbox-summary">
         <p role="status"><span>${icon('bell',18)}</span>${uiMarkup("{0} unread", unread.length)}</p>
@@ -2131,10 +2132,12 @@ async function renderWeeklyRoundup(notificationId) {
     if (current()) show(`<p role="status">${escapeHTML(humanError(error))}</p><button type="button" class="social-secondary" data-retry-roundup>${uiMarkup("Retry")}</button>`);
   }
 }
-function profileTabs(current = 'posts') {
+function profileActivityNav(path, own, publicReplies, showReplies, saved = false) {
+  const tab = (href, label, active) => `<a href="#/${href}" ${active ? 'aria-current="page"' : ''}>${uiMarkup(label)}</a>`;
   return `<nav class="social-profile-tabs" aria-label="${uiMarkup("Profile activity")}">
-    <a href="#/profile" ${current === 'posts' ? 'aria-current="page"' : ''}>${icon('message',17)} <span>${uiMarkup("Posts")}</span></a>
-    <a href="#/saved" ${current === 'saved' ? 'aria-current="page"' : ''}>${icon('bookmark',17)} <span>${uiMarkup("Saved")}</span></a>
+    ${tab(path, 'Posts', !saved && !showReplies)}
+    ${publicReplies ? tab(path+'/replies', 'Replies', showReplies) : ''}
+    ${own ? tab('saved', 'Saved', saved) : ''}
   </nav>`;
 }
 
@@ -2143,74 +2146,85 @@ async function renderProfile(userId = '', activity = '') {
   const version = ++profileRenderVersion;
   const own = !userId || userId === currentUserId;
   let profile = state.profile;
-  let followStatus = null;
+  const stillHere = () => version === profileRenderVersion && state.user?.uid === currentUserId && currentRoute() === 'profile';
+  const followRequest = !own && state.mode === 'firebase'
+    ? getProfileFollowStatus(currentUserId, userId).catch(() => null) : null;
   if (!own) {
+    renderShell(`<section class="social-empty" role="status">${uiMarkup("Loading profile…")}</section>`, {right:false});
     profile = await getUserById(state.mode,userId,{ fresh: true }).catch(()=>null);
-    if (profile && state.mode === 'firebase') {
-      followStatus = await getProfileFollowStatus(currentUserId, userId).catch(() => null);
+    if (!stillHere() || routeParts()[1] !== userId) return;
+    if (!profile) {
+      renderShell(`<section class="social-empty"><h2>${uiMarkup("Profile unavailable")}</h2>
+        <button type="button" class="social-secondary" data-reload-member>${uiMarkup("Retry")}</button></section>`, {right:false});
+      return;
     }
-    if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile' || routeParts()[1] !== userId) return;
-    profile ||= {uid:userId,fullName:'Tefsen User',role:'Student'};
   }
-  const followLabel = { none: 'Follow', following: 'Unfollow', requested: 'Cancel follow request' }[followStatus];
-  const followPending = followRequests.has(`${currentUserId}:${userId}`);
+  let followStatus = null;
+  let replyRows = null;
+  let featured = [];
   const publicReplies = state.mode === 'firebase' && profile?.isPrivate !== true;
   const showReplies = publicReplies && activity === 'replies';
   const activityUid = profile?.uid || userId || currentUserId;
   const profilePath = `profile/${encodeURIComponent(activityUid)}`;
-  let replyRows = null;
+  function paint(loading) {
+    const followLabel = { none: 'Follow', following: 'Unfollow', requested: 'Cancel follow request' }[followStatus];
+    const followPending = followRequests.has(`${currentUserId}:${userId}`);
+    const posts = state.posts.filter(p => !featured.some(post => post.id === p.id) && postBelongsToUser(p, profile?.uid || '') && isPublicProfileActivity(p));
+    const displayName=profile?.fullName || profile?.displayName || 'Tefsen User';
+    const handle=profile?.username ? '@'+String(profile.username).replace(/^@/,'') : '';
+    const accountDate = timestampToDate(profile?.accountCreatedAtMillis || profile?.createdAt);
+    const joined = accountDate ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(accountDate) : '';
+    const bio = String(profile?.bio || '').trim();
+    const stats = [['Posts', posts.length + featured.length], ['Followers', profile?.followerCount], ['Following', profile?.followingCount]];
+    const content = `${demoBanner()}<section class="social-profile">
+      <div class="social-section-heading"><h1>${own?uiMarkup("Your profile"):uiMarkup("Profile")}</h1>${own?`<button class="social-icon-button" type="button" data-route="settings" aria-label="${uiMarkup("Settings")}">${icon('settings',22)}</button>`:''}</div>
+      <div class="signal-panel social-profile-overview">
+        <div class="profile-cover">${signalArtwork()}</div>
+        <div class="social-profile-identity">
+          <div class="social-profile-top"><div class="social-profile-avatar">${avatar(profile,'lg')}</div>
+            <div><h2>${escapeHTML(displayName)}${verifiedMark(profile?.verified,profile?.role)}${eclipseMark(profile)}</h2>
+              ${handle ? `<p class="social-handle">${escapeHTML(handle)}</p>` : ''}
+              ${joined ? `<p class="social-joined">${uiMarkup("Joined")} ${escapeHTML(joined)}</p>` : ''}
+            </div>
+          </div>
+          <div class="social-profile-actions">
+            ${profile?.isPrivate === true ? `<span>${icon('lock', 13)} ${uiMarkup("Private")}</span>` : ''}
+            ${followLabel ? `<button class="social-secondary" type="button" data-profile-follow="${escapeHTML(userId)}" data-follow-action="${followStatus === 'none'}" ${followPending ? 'disabled' : ''}>${followPending ? 'Please wait…' : followLabel}</button>` : ''}
+            ${followStatus === 'following' ? `<button type="button" class="social-secondary" data-following-lists="${escapeHTML(userId)}">Manage lists</button>` : ''}
+            ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} ${uiMarkup("Edit profile")}</button>`
+              : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? "replies" : "posts"}</button>`}
+          </div>
+        </div>
+        ${bio ? `<div class="social-profile-details">
+          <p class="social-bio">${escapeHTML(bio)}</p>
+        </div>` : ''}
+        <dl class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
+          .map(([label, value]) => `<div><dt>${uiMarkup(label)}</dt><dd>${formatCount(value)}</dd></div>`).join('')}</dl>
+      </div>
+      ${profileActivityNav(profilePath, own, publicReplies, showReplies)}
+      <div class="social-feed-list" id="profile-public-activity" aria-busy="${loading}">
+        ${loading && showReplies ? `<p role="status">${uiMarkup("Loading replies…")}</p>` : showReplies ? (replyRows === null ? `<p>Couldn’t load public replies.</p><button type="button" class="social-secondary" data-retry-profile-replies>${uiMarkup("Retry")}</button>` : replyRows.map(row => communityLinkCard(row, `Reply to ${row.authorName}`)).join('') || `<p>${uiMarkup("No public replies yet.")}</p>`) :
+          `${featured.length ? `<section aria-label="${uiMarkup("Pinned post")}"><p class="social-subtle">${uiMarkup("Pinned post")}</p>${featured.map(postCard).join('')}</section>` : ''}
+          ${posts.length ? posts.map(postCard).join('') : loading ? `<p role="status">${uiMarkup("Loading posts…")}</p>` : featured.length ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?`<button class="social-secondary" type="button" data-action="compose">Create your first post</button>`:''}</section>`}`}
+      </div>
+    </section>`;
+    renderShell(content,{right:false});
+  }
+  paint(true);
   if (showReplies) {
     replyRows = (await socialAction(currentUserId, 'profileReplies', { targetUid: activityUid }).catch(() => null))?.replies ?? null;
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
   }
-  let featured = [];
   if (!showReplies && profile?.uid && state.mode === 'firebase') {
     const pin = await socialAction(currentUserId, 'pinGet', { targetUid: profile.uid }).catch(() => null);
+    if (!stillHere()) return;
     const ids = (pin?.postIds || [pin?.postId]).filter(Boolean).slice(0, 3);
     featured = (await Promise.all(ids.map(id => getPost(state.mode, id, { requireServer: true }).catch(() => null))))
       .filter(post => post && !post.hidden && post.status === 'published' && postBelongsToUser(post, profile.uid));
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
   }
-  const posts = state.posts.filter(p => !featured.some(post => post.id === p.id) && postBelongsToUser(p, profile?.uid || '') && isPublicProfileActivity(p));
-  const displayName=profile?.fullName || profile?.displayName || 'Tefsen User';
-  const handle=profile?.username ? '@'+String(profile.username).replace(/^@/,'') : '';
-  const accountDate = timestampToDate(profile?.accountCreatedAtMillis || profile?.createdAt);
-  const joined = accountDate ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(accountDate) : '';
-  const bio = String(profile?.bio || '').trim();
-  const stats = [['Posts', posts.length], ['Followers', profile?.followerCount], ['Following', profile?.followingCount]];
-  const content = `${demoBanner()}<section class="social-profile">
-    <div class="social-section-heading"><h1>${own?uiMarkup("Your profile"):uiMarkup("Profile")}</h1>${own?`<button class="social-icon-button" type="button" data-route="settings" aria-label="${uiMarkup("Settings")}">${icon('settings',22)}</button>`:''}</div>
-    ${own ? profileTabs() : ''}
-    <div class="signal-panel social-profile-overview">
-      <div class="social-profile-identity">${signalArtwork()}
-        <div class="social-profile-top"><div class="social-profile-avatar">${avatar(profile,'lg')}</div>
-          <div><h2>${escapeHTML(displayName)}${verifiedMark(profile?.verified,profile?.role)}${eclipseMark(profile)}</h2>
-            ${handle ? `<p class="social-handle">${escapeHTML(handle)}</p>` : ''}
-            ${joined ? `<p class="social-joined">Joined ${escapeHTML(joined)}</p>` : ''}
-          </div>
-        </div>
-        <div class="social-profile-actions">
-          ${profile?.isPrivate === true ? `<span>${icon('lock', 13)} ${uiMarkup("Private")}</span>` : ''}
-          ${followLabel ? `<button class="social-secondary" type="button" data-profile-follow="${escapeHTML(userId)}" data-follow-action="${followStatus === 'none'}" ${followPending ? 'disabled' : ''}>${followPending ? 'Please wait…' : followLabel}</button>` : ''}
-          ${followStatus === 'following' ? `<button type="button" class="social-secondary" data-following-lists="${escapeHTML(userId)}">Manage lists</button>` : ''}
-          ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} ${uiMarkup("Edit profile")}</button>`
-            : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? "replies" : "posts"}</button>`}
-        </div>
-      </div>
-      ${bio ? `<div class="social-profile-details">
-        ${bio ? `<p class="social-bio">${escapeHTML(bio)}</p>` : ''}
-      </div>` : ''}
-      <dl class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
-        .map(([label, value]) => `<div><dt>${uiMarkup(label)}</dt><dd>${formatCount(value)}</dd></div>`).join('')}</dl>
-    </div>
-    ${publicReplies ? `<nav class="social-thread-tools" aria-label="${uiMarkup("Profile activity")}"><a class="social-secondary" href="#/${profilePath}" ${showReplies ? '' : 'aria-current="page"'}>${uiMarkup("Posts")}</a><a class="social-secondary" href="#/${profilePath}/replies" ${showReplies ? 'aria-current="page"' : ''}>${uiMarkup("Replies")}</a></nav>` : ''}
-    <div class="social-feed-list" id="profile-public-activity">
-      ${showReplies ? (replyRows === null ? `<p>Couldn’t load public replies.</p><button type="button" class="social-secondary" data-retry-profile-replies>${uiMarkup("Retry")}</button>` : replyRows.map(row => communityLinkCard(row, `Reply to ${row.authorName}`)).join('') || `<p>${uiMarkup("No public replies yet.")}</p>`) :
-        `${featured.length ? `<section aria-label="${uiMarkup("Pinned post")}"><p class="social-subtle">${uiMarkup("Pinned post")}</p>${featured.map(postCard).join('')}</section>` : ''}
-        ${posts.length ? posts.map(postCard).join('') : featured.length ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?`<button class="social-secondary" type="button" data-action="compose">Create your first post</button>`:''}</section>`}`}
-    </div>
-  </section>`;
-  renderShell(content,{right:false});
+  followStatus = await followRequest;
+  if (stillHere()) paint(false);
 }
 
 function followedConversationsMarkup(groups) {
@@ -2244,7 +2258,7 @@ async function handleProfileFollow(button) {
   } finally {
     followRequests.delete(key);
     if (state.user === actor && currentRoute() === 'profile' && routeParts()[1] === targetUid) {
-      await renderProfile(targetUid);
+      await renderProfile(targetUid, routeParts()[2] || '');
     }
   }
 }
@@ -2264,11 +2278,8 @@ function scheduleMembershipExpiry(){
       field.form.querySelector('[data-compose-count]').textContent=field.value.trim().length+' / '+field.maxLength;
       field.form.querySelector('[data-compose-progress]').max=field.maxLength;
     }
-    const card=root.querySelector('.settings25-plan');
-    if(card && !adminCapability){
-      card.querySelector('strong').textContent='Free';
-      card.querySelector('p').textContent='Your account currently uses the free plan.';
-    }
+    const label = root.querySelector('[data-current-plan]');
+    if (label && !adminCapability) label.textContent = uiText('Free');
   },Math.min(2147483647,member.expiresAt-Date.now()+1));
 }
 
@@ -2297,16 +2308,18 @@ async function renderSubscription() {
     '<span>Usage unavailable. Refresh when you’re online.</span>';
   const next=usage?.nextSlotMs>0 ? `<p>Another post becomes available in about ${Math.ceil(usage.nextSlotMs/60000)} min.</p>` : '';
   renderShell(`${demoBanner()}<section class="social-subscription">
-    <div class="social-section-heading"><h1>Tefsen Plus · Pro</h1></div>
-    <div class="signal-panel social-plan">${signalArtwork()}
-      <h2>Current plan · ${escapeHTML(plan.name)}</h2>
+    <div class="social-section-heading"><h1>Tefsen Plus &amp; Pro</h1></div>
+    <div class="signal-panel social-plan"><div class="plan-cover">${signalArtwork()}</div>
+      <span class="social-plan-kicker">${uiMarkup("Current plan")}</span><h2>${escapeHTML(plan.name)}</h2>
       <p>Up to ${usage?.maxChars ?? plan.maxChars} characters per post and ${limit} posts in any 24 hours across devices.</p>
       <div class="social-plan-metrics">${summary}</div>${next}
-      <p><strong>Tefsen Plus</strong> includes 1,000 characters per post, 40 posts per 24 hours and the Eclipse membership badge.</p>
-      <p><strong>Tefsen Pro</strong> includes three featured posts in total, analytics, templates, a scheduling calendar and exclusive designs in the Android app.</p>
+      <div class="plan-benefits">
+        <section><h3>Tefsen Plus</h3><p>Write up to 1,000 characters per post, publish 40 posts per 24 hours and display the Eclipse membership badge.</p></section>
+      <section><h3>Tefsen Pro</h3><p>Get Plus benefits and feature up to three posts. Use analytics, templates, the scheduling calendar and exclusive designs on Android.</p></section>
+      </div>
       <p>The checkmark is reserved for accounts reviewed by Tefsen.</p>
-      <a class="social-plan-action" href="${plan.subscribed?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${plan.subscribed?"Manage on Google Play":"View Tefsen on Google Play"}</a>
-      <button type="button" class="btn btn-secondary" data-sync-subscription>Refresh membership</button>
+      <div class="plan-controls"><a class="social-plan-action" href="${plan.subscribed?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${plan.subscribed?"Manage on Google Play":"View Tefsen on Google Play"}</a>
+      <button type="button" class="btn btn-secondary" data-sync-subscription>Refresh membership</button></div>
       <small>Google Play shows current prices and subscription terms. Restore purchases in the Android app.</small>
     </div></section>`,{right:false});
   const expires=membership(state.profile).expiresAt-Date.now();
@@ -2315,6 +2328,17 @@ async function renderSubscription() {
 }
 function settingsToggleMarkup(key, checked, label) {
   return `<button class="settings25-toggle ${checked ? 'active' : ''}" type="button" data-settings-toggle="${key}" aria-label="${escapeHTML(label)}" aria-pressed="${checked}"></button>`;
+}
+
+function syncThemeChoices() {
+  const theme = currentUserSettings.theme;
+  root.querySelectorAll('[data-settings-theme]').forEach(choice => {
+    const active = choice.dataset.settingsTheme === theme;
+    choice.classList.toggle('active',active);
+    choice.setAttribute('aria-checked', String(active));
+  });
+  const label = root.querySelector('[data-current-theme]');
+  if (label) label.textContent = uiText(appearanceLabel(theme));
 }
 
 function settingsThemeMarkup(selected = 'system') {
@@ -2372,7 +2396,6 @@ async function handleSettingsPreferencesSave(form) {
       });
       if (status) status.textContent = uiText("Saved");
       toast("Preferences saved.", 'success');
-      renderSettings();
     } catch (error) {
       if (status) status.textContent = "Couldn’t save";
       toast(humanError(error), 'error');
@@ -2392,34 +2415,44 @@ function renderSettings() {
   const deletionRequestHref = buildPrivacyRequestMailto('deletion', privacyIdentity);
   const accessRequestHref = buildPrivacyRequestMailto('access', privacyIdentity);
   const portabilityRequestHref = buildPrivacyRequestMailto('portability', privacyIdentity);
-  const tabButton = (id, label) => `<button class="${settingsTab === id ? 'active' : ''}" type="button" data-settings-tab="${id}" role="tab" aria-selected="${settingsTab === id}">${uiMarkup(label)}</button>`;
-  const panelClass = id => `settings25-panel ${settingsTab === id ? 'active' : ''}`;
+  const tabLink = (id, label) => `<a href="#/settings/${id}" ${settingsTab === id ? 'aria-current="page"' : ''}>${uiMarkup(label)}</a>`;
   const providerIsPassword = model.identity.provider === 'Email and password';
   const hiddenPostCount = feedPreference(state.user?.uid, 'hidden', []).length;
   const mutedWords = feedPreference(state.user?.uid, 'words', []).join(', ');
 
   const overview = `
-    <section class="${panelClass('overview')}" data-settings-panel="overview" role="tabpanel">
-      ${state.mode === 'firebase' ? `<article class="settings25-card"><div class="settings25-card-head"><h2><a href="#/library/drafts">${uiMarkup("My Writing")}</a></h2></div><p>${uiMarkup("Drafts, scheduled posts and archives")}</p></article>` : ''}
-      <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>${uiMarkup("Account overview")}</h2><p>Your private account controls are kept separate from your public profile.</p></div><button class="btn btn-secondary" type="button" data-route="profile">${uiMarkup("Open public profile")}</button></div>
+    <section class="settings25-panel" data-settings-panel="overview">
+      <article class="settings25-card account-summary">
+        <div class="account-identity">
+          ${avatar(p,'lg')}
+          <div><h2>${escapeHTML(model.identity.name)}</h2>
+          ${p.username ? `<p>@${escapeHTML(String(p.username).replace(/^@/,''))}</p>` : ''}</div>
+          <button class="btn btn-primary" type="button" title="${uiMarkup('Public profile is edited separately')}" data-edit-profile>${icon('edit',16)} ${uiMarkup("Edit profile")}</button>
+        </div>
         <div class="settings25-identity">
           <div class="settings25-fact"><small>${uiMarkup("Primary email")}</small><strong>${model.identity.email ? escapeHTML(model.identity.email) : uiMarkup('No email available')}</strong></div>
           <div class="settings25-fact"><small>${uiMarkup("Sign-in provider")}</small><strong>${uiMarkup(model.identity.provider)}</strong></div>
-          <div class="settings25-fact"><small>${uiMarkup("Email status")}</small><strong>${model.identity.emailVerified ? uiMarkup("Verified") : "Not verified / provider managed"}</strong></div>
-          <div class="settings25-fact"><small>${uiMarkup("Current plan")}</small><strong>${escapeHTML(model.plan.label)}</strong></div>
+          <div class="settings25-fact"><small>${uiMarkup("Email status")}</small><strong>${model.identity.emailVerified ? uiMarkup("Verified") : uiMarkup(providerIsPassword ? "Not verified" : "Provider managed")}</strong></div>
         </div>
+        <a class="account-link" href="#/profile">${icon('user',19)}${uiMarkup("Public profile")}${icon('arrow-right',18)}</a>
       </article>
-      <article class="settings25-card">
-        <div class="settings25-plan"><div><span class="section-kicker">PLAN &amp; BILLING</span><strong>${escapeHTML(model.plan.label)}</strong><p>${model.plan.admin ? "Administrative access is controlled by Tefsen authorization." : model.plan.subscribed ? "Your existing Tefsen subscription is active on this account." : "Your account currently uses the free plan."}</p></div><button class="btn btn-secondary" type="button" data-route="subscription">${uiMarkup("View subscription")}</button></div>
-      </article>
-      <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>Public profile is edited separately</h2><p>Name, username, bio and profile photo belong to your public identity. Your saved posts and account settings are private.</p></div><button class="btn btn-primary" type="button" data-edit-profile>${uiMarkup("Edit public profile")}</button></div>
+      <article class="settings25-card account-links">
+        <a class="account-link" href="#/settings/preferences">${icon('palette',20)}<span>${uiMarkup("Appearance & language")}<small data-current-theme>${uiMarkup(appearanceLabel(s.theme))}</small></span>${icon('arrow-right',18)}</a>
+        ${state.mode === 'firebase' ? `<a class="account-link" href="#/library/drafts">${icon('edit',20)}<span>${uiMarkup("My Writing")}<small>${uiMarkup("Drafts, scheduled posts and archives")}</small></span>${icon('arrow-right',18)}</a>` : ''}
+        <a class="account-link" href="#/subscription">${icon('info',20)}<span>${uiMarkup("Plan & billing")}<small data-current-plan>${escapeHTML(model.plan.label)}</small></span>${icon('arrow-right',18)}</a>
       </article>
     </section>`;
 
   const preferences = `
-    <section class="${panelClass('preferences')}" data-settings-panel="preferences" role="tabpanel">
+    <section class="settings25-panel" data-settings-panel="preferences">
+      <article class="settings25-card">
+        <div class="settings25-card-head"><div><h2>${uiMarkup("Appearance & language")}</h2><p>${uiMarkup("Choose a theme or follow your device’s setting.")}</p></div></div>
+        ${settingsThemeMarkup(s.theme)}
+        <div class="settings25-identity settings25-language-fact">
+          <div class="settings25-fact"><small>${uiMarkup("Current appearance")}</small><strong data-current-theme>${uiMarkup(appearanceLabel(s.theme))}</strong></div>
+          <div class="settings25-fact">${languagePickerMarkup()}</div>
+        </div>
+      </article>
       ${state.mode === 'firebase' ? `<article class="settings25-card"><h2>${uiMarkup("Muted topics")}</h2>
         <p>Hide topics from Home and the weekly roundup across devices.</p>
         <div data-topic-preference-section="muted">${topicPreferencesMarkup('muted')}</div></article>` : ''}
@@ -2434,23 +2467,15 @@ function renderSettings() {
         </form>
       </article>
       <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>Web experience</h2><p>These preferences are saved to your private Tefsen account and restored only for you.</p></div></div>
-        <div class="settings25-row"><div class="settings25-row-copy"><b>Compact Community cards</b><p>Reduce vertical spacing in public Community discussions.</p></div>${settingsToggleMarkup('compactFeed',s.compactFeed,'Compact Community cards')}</div>
-        <div class="settings25-row"><div class="settings25-row-copy"><b>${uiMarkup("Reduced motion")}</b><p>Minimize nonessential animations and transitions across Tefsen Web.</p></div>${settingsToggleMarkup('reducedMotion',s.reducedMotion,'Reduced motion')}</div>
-      </article>
-      <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>${uiMarkup("Appearance & language")}</h2><p>${uiMarkup("Choose a theme or follow your device’s setting.")}</p></div></div>
-        ${settingsThemeMarkup(s.theme)}
-        <div class="settings25-identity settings25-language-fact">
-          <div class="settings25-fact"><small>${uiMarkup("Current appearance")}</small><strong>${uiMarkup(appearanceLabel(s.theme))}</strong></div>
-          <div class="settings25-fact">${languagePickerMarkup()}</div>
-        </div>
+        <div class="settings25-card-head"><div><h2>Display</h2><p>Adjust spacing and motion.</p></div></div>
+        <div class="settings25-row"><div class="settings25-row-copy"><b>Compact posts</b><p>Show more posts by reducing the space between them.</p></div>${settingsToggleMarkup('compactFeed',s.compactFeed,'Compact posts')}</div>
+        <div class="settings25-row"><div class="settings25-row-copy"><b>${uiMarkup("Reduced motion")}</b><p>Limit animations and transitions.</p></div>${settingsToggleMarkup('reducedMotion',s.reducedMotion,'Reduced motion')}</div>
       </article>
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>${uiMarkup("Region & time zone")}</h2><p>Choose your region and time zone.</p></div></div>
         <form class="settings25-form" data-settings-preferences-form>
           <div class="settings25-form-grid">
-            <div class="field"><label for="settings-region">${uiMarkup("Country / region")}</label><input id="settings-region" class="input" name="region" maxlength="80" value="${escapeHTML(s.region)}" placeholder="${uiMarkup("Optional")}"><small>Used only as your private preference context.</small></div>
+            <div class="field"><label for="settings-region">${uiMarkup("Country / region")}</label><input id="settings-region" class="input" name="region" maxlength="80" value="${escapeHTML(s.region)}" placeholder="${uiMarkup("Optional")}"><small>Only you can see this.</small></div>
             <div class="field"><label for="settings-timezone">${uiMarkup("Time zone")}</label><input id="settings-timezone" class="input" name="timeZone" maxlength="100" value="${escapeHTML(s.timeZone || browserTimeZone())}"><small>Example: Asia/Colombo, Europe/London, America/New_York.</small></div>
           </div>
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button class="btn btn-primary" type="submit">Save region settings</button><span class="settings25-saved" data-settings-save-state></span></div>
@@ -2459,27 +2484,27 @@ function renderSettings() {
     </section>`;
 
   const notifications = `
-    <section class="${panelClass('notifications')}" data-settings-panel="notifications" role="tabpanel">
+    <section class="settings25-panel" data-settings-panel="notifications">
       ${state.mode === 'firebase' ? `<article class="settings25-card"><div data-topic-preference-section="roundup">${topicPreferencesMarkup('roundup')}</div>
         <p>See active discussions from followed topics in Alerts once a week.</p></article>` : ''}
       <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>Notification preferences</h2><p>These controls affect the real Tefsen notification center. Turning a category off removes those supported alerts from your notification view.</p></div><button class="btn btn-secondary" type="button" data-route="notifications">${uiMarkup("Open Notifications")}</button></div>
-        <div class="settings25-row"><div class="settings25-row-copy"><b>Community activity</b><p>Supported replies, likes and public Community activity records for your posts.</p></div>${settingsToggleMarkup('notificationCommunityActivity',s.notificationCommunityActivity,'Community activity notifications')}</div>
+        <div class="settings25-card-head"><div><h2>Alerts</h2><p>Choose which updates appear in Alerts.</p></div><button class="btn btn-secondary" type="button" data-route="notifications">${uiMarkup("Open alerts")}</button></div>
+        <div class="settings25-row"><div class="settings25-row-copy"><b>Post activity</b><p>See likes, replies and other activity on your posts.</p></div>${settingsToggleMarkup('notificationCommunityActivity',s.notificationCommunityActivity,'Post activity alerts')}</div>
       </article>
-      <article class="settings25-card"><div class="settings25-security-note"><b>Essential account and security messages are not disabled here.</b> If Tefsen needs to communicate an important account or safety issue, it should not be hidden behind an engagement preference.</div></article>
+      <article class="settings25-card"><div class="settings25-security-note">You’ll still receive essential account and security messages.</div></article>
     </section>`;
 
   const privacy = `
-    <section class="${panelClass('privacy')}" data-settings-panel="privacy" role="tabpanel">
+    <section class="settings25-panel" data-settings-panel="privacy">
       <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>Privacy boundaries</h2><p>A simple view of what stays in your account and what can be visible when you deliberately publish it.</p></div></div>
+        <div class="settings25-card-head"><div><h2>Who can see your information</h2><p>Review what you share when you post.</p></div></div>
         <div class="settings25-privacy-grid">
-          <div class="settings25-privacy-box"><span>PRIVATE TO YOUR ACCOUNT</span><ul class="settings25-list">${model.privacy.privateItems.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>
-          <div class="settings25-privacy-box"><span>POTENTIALLY PUBLIC</span><ul class="settings25-list">${model.privacy.publicItems.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>
+          <div class="settings25-privacy-box"><span>Only you</span><ul class="settings25-list">${model.privacy.privateItems.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>
+          <div class="settings25-privacy-box"><span>Public</span><ul class="settings25-list">${model.privacy.publicItems.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul></div>
         </div>
       </article>
       <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>Privacy documents &amp; requests</h2><p>Read Tefsen’s published privacy information or start a privacy request from your signed-in account. Requests open your email app; nothing is sent automatically.</p></div></div>
+        <div class="settings25-card-head"><div><h2>Your data</h2><p>Requests open your email app; nothing is sent automatically.</p></div></div>
         <div class="account-actions">
           <a class="btn btn-secondary" href="../privacy-policy/">${uiMarkup("Privacy policy")}</a>
           <a class="btn btn-secondary" href="${escapeHTML(accessRequestHref)}">Request access to my data</a>
@@ -2490,18 +2515,18 @@ function renderSettings() {
     </section>`;
 
   const security = `
-    <section class="${panelClass('security')}" data-settings-panel="security" role="tabpanel">
+    <section class="settings25-panel" data-settings-panel="security">
       <article class="settings25-card">
-        <div class="settings25-card-head"><div><h2>${uiMarkup("Sign-in & security")}</h2><p>Tefsen shows the authentication method attached to this session without exposing internal Firebase identifiers.</p></div></div>
+        <div class="settings25-card-head"><div><h2>${uiMarkup("Sign-in & security")}</h2><p>Review how you sign in to Tefsen.</p></div></div>
         <div class="settings25-identity">
           <div class="settings25-fact"><small>Provider</small><strong>${uiMarkup(model.identity.provider)}</strong></div>
           <div class="settings25-fact"><small>${uiMarkup("Email")}</small><strong>${escapeHTML(model.identity.email || 'Unavailable')}</strong></div>
         </div>
-        <div class="settings25-row"><div class="settings25-row-copy"><b>${uiMarkup("Password management")}</b><p>${providerIsPassword ? "This account uses email/password authentication. Tefsen can send a secure password-reset email." : `Your password is managed by ${uiMarkup(model.identity.provider)}. Tefsen does not have access to that provider password.`}</p></div>${providerIsPassword ? `<button class="btn btn-secondary" type="button" data-settings-reset-password>Send reset email</button>` : `<span class="settings25-status good">Provider managed</span>`}</div>
-        <div class="settings25-row"><div class="settings25-row-copy"><b>Current session</b><p>Signing out removes this authenticated session. Private caches are keyed by account so another signed-in member does not inherit your settings.</p></div><button class="btn btn-secondary" type="button" data-logout>${uiMarkup("Sign out")}</button></div>
+        <div class="settings25-row"><div class="settings25-row-copy"><b>${uiMarkup("Password management")}</b><p>${providerIsPassword ? "Get a password reset link by email." : `Manage your password with ${uiMarkup(model.identity.provider)}.`}</p></div>${providerIsPassword ? `<button class="btn btn-secondary" type="button" data-settings-reset-password>Send reset email</button>` : `<span class="settings25-status good">Provider managed</span>`}</div>
+        <div class="settings25-row"><div class="settings25-row-copy"><b>Current session</b><p>Sign out of Tefsen in this browser.</p></div><button class="btn btn-secondary" type="button" data-logout>${uiMarkup("Sign out")}</button></div>
       </article>
       <article class="settings25-card settings25-danger">
-        <div class="settings25-card-head"><div><h2>${uiMarkup("Account deletion")}</h2><p>Tefsen Web does not delete the account immediately from this browser. You can review the deletion scope and timeline, then send a verified deletion request to Tefsen support.</p></div></div>
+        <div class="settings25-card-head"><div><h2>${uiMarkup("Account deletion")}</h2><p>Tefsen Web does not delete the account immediately from this browser. Review the details before emailing a request to support.</p></div></div>
         <div class="settings25-security-note"><b>Google Play subscriptions are separate.</b> Deleting your Tefsen account does not automatically cancel a Google Play subscription. Cancel it in Google Play if you no longer want renewal charges.</div>
         <div class="account-actions">
           <a class="btn btn-secondary" href="../delete-account/">Review deletion details</a>
@@ -2511,21 +2536,16 @@ function renderSettings() {
     </section>`;
 
   const content = `${demoBanner()}<div class="settings25-page">
-    <section class="settings25-hero">
-      <div class="settings25-hero-main">${avatar(p,'lg')}<div class="settings25-hero-copy"><span>ACCOUNT CONTROL CENTER</span><h1>${escapeHTML(model.identity.name)}</h1><p>Manage private preferences, notifications, privacy, security and your Tefsen plan from one place.</p></div></div>
-      <div class="settings25-hero-actions"><button class="btn btn-secondary" type="button" data-route="profile">${uiMarkup("Public profile")}</button><button class="btn btn-primary" type="button" data-route="subscription">${uiMarkup("Plan & billing")}</button></div>
-    </section>
-    <div class="settings25-grid">
-      <aside class="settings25-nav" role="tablist" aria-label="${uiMarkup("Settings sections")}">${tabButton('overview','Overview')}${tabButton('preferences','Preferences')}${tabButton('notifications','Notifications')}${tabButton('privacy','Privacy')}${tabButton('security','Security')}</aside>
-      <div>${overview}${preferences}${notifications}${privacy}${security}</div>
-    </div>
+    <div class="social-section-heading"><h1>${uiMarkup("Settings and privacy")}</h1></div>
+    <nav class="settings25-nav" aria-label="${uiMarkup("Settings sections")}">${tabLink('overview','Overview')}${tabLink('preferences','Preferences')}${tabLink('notifications','Alerts')}${tabLink('privacy','Privacy')}${tabLink('security','Security')}</nav>
+    ${{overview,preferences,notifications,privacy,security}[settingsTab]}
   </div>`;
   renderShell(content,{wide:true,right:false});
 }
 
 function adminReportCard(report) {
   const active=['open','in_review'].includes(report.status);
-  const sourceLabel=report.source==='support_requests'?'Legacy report':'Canonical report';
+  const sourceLabel=report.source==='support_requests'?'Support request':'Post report';
   const created=report.createdAt ? relativeTime(report.createdAt) : '';
   return `<article class="admin-row moderation27-row">
     <div>
@@ -2535,7 +2555,7 @@ function adminReportCard(report) {
         <span class="report-chip">${escapeHTML(report.reason)}</span>
         ${created?`<small>${escapeHTML(created)}</small>`:''}
       </div>
-      <h3>${escapeHTML(report.targetTitle||'Reported Community post')}</h3>
+      <h3>${escapeHTML(report.targetTitle||'Reported post')}</h3>
       ${report.targetExcerpt?`<p class="moderation27-excerpt">${escapeHTML(report.targetExcerpt)}</p>`:''}
       ${report.details?`<div class="moderation27-details"><b>Reporter context</b><span>${escapeHTML(report.details)}</span></div>`:''}
       ${!active&&report.resolution?`<p class="moderation27-resolution">Outcome: ${escapeHTML(report.resolution.replaceAll('_',' '))}</p>`:''}
@@ -2552,19 +2572,9 @@ function adminReportCard(report) {
 async function renderAdmin() {
   const userId = state.user?.uid;
   if (!adminCapability) {
-    const adminUid = escapeHTML(state.user?.uid || 'Unavailable');
-    renderShell(`
-      ${emptyState('info',"Admin authorization required","Tefsen protects publishing and moderation with a Firebase Auth custom claim. Your public username or profile role cannot grant admin access by itself.")}
-      <section class="panel section-card" style="margin-top:16px">
-        <div class="panel-title"><div><h2>Secure admin setup</h2><small>Firebase Auth custom claim required</small></div></div>
-        <div class="community-banner" style="margin-bottom:14px">
-          <b>Signed-in Firebase UID</b><br>
-          <code style="display:block;margin-top:8px;word-break:break-all;user-select:all">${adminUid}</code>
-        </div>
-        <p style="color:var(--muted);line-height:1.7;margin:0">
-          Grant this exact Firebase Authentication user the custom claim <code>admin: true</code> from a trusted Firebase Admin SDK environment, then sign out and sign back in so the ID token refreshes. Do not grant admin by matching the username <b>JsJr</b> in browser code.
-        </p>
-      </section>`, { wide:true, right:false });
+    renderShell(`<section class="social-empty"><h2>Admin access required</h2>
+      <p>Only authorized moderators can open this page.</p>
+      <a class="social-secondary" href="#/home">${uiMarkup("Back to feed")}</a></section>`, {right:false});
     return;
   }
 
@@ -2575,8 +2585,8 @@ async function renderAdmin() {
     currentAdminReports = reports;
     const moderationModel=buildModerationQueue(reports);
     const reportsPanel=`<div class="moderation27-panel">
-      <section class="moderation27-note">${icon('info',16)}<span>Reports are private moderation signals, not proof that content violates policy. Review the post and context before taking action.</span></section>
-      <section class="admin-list">${moderationModel.active.length?moderationModel.active.map(adminReportCard).join(''):`<div class="panel moderation27-note">No active Community reports need review.</div>`}</section>
+      <section class="moderation27-note">${icon('info',16)}<span>Reports are private. Review each post in context before taking action.</span></section>
+      <section class="admin-list">${moderationModel.active.length?moderationModel.active.map(adminReportCard).join(''):`<div class="panel moderation27-note">No reports awaiting review.</div>`}</section>
       ${moderationModel.resolved.length?`<section class="moderation27-history"><header><span class="section-kicker">RECENT OUTCOMES</span><h2>${uiMarkup("Reviewed reports")}</h2></header><div class="admin-list">${moderationModel.resolved.slice(0,30).map(adminReportCard).join('')}</div></section>`:''}
     </div>`;
 
@@ -2843,7 +2853,7 @@ function renderRoute() {
     case 'profile': renderProfile(param || '', param2 || ''); break;
     case 'settings': {
       const allowedSettingsTabs = new Set(['overview','preferences','notifications','privacy','security']);
-      if (param && allowedSettingsTabs.has(param)) settingsTab = param;
+      settingsTab = allowedSettingsTabs.has(param) ? param : 'overview';
       renderSettings();
       break;
     }
@@ -3036,14 +3046,14 @@ function openEditProfile() {
   const hasPhoto = Boolean(avatarPhoto(p));
   modalRoot.innerHTML = `<div class="modal-backdrop" data-modal-backdrop>
     <section class="modal v4-profile-modal profile13-editor-modal" role="dialog" aria-modal="true" aria-labelledby="edit-profile-title">
-      <header class="modal-head"><div><span class="profile13-modal-kicker">${uiMarkup("PUBLIC PROFILE")}</span><h2 id="edit-profile-title">${uiMarkup("Edit your public profile")}</h2></div><button class="close-btn" data-close-modal aria-label="${uiMarkup("Close")}">${icon('close',19)}</button></header>
+      <header class="modal-head"><div><h2 id="edit-profile-title">${uiMarkup("Edit profile")}</h2></div><button class="close-btn" data-close-modal aria-label="${uiMarkup("Close")}">${icon('close',19)}</button></header>
       <div class="modal-body">
         <form class="form-grid profile13-editor-form" data-profile-form data-profile-modal>
           <section class="v4-photo-editor profile13-photo-editor">
             <div class="v4-photo-preview" data-profile-photo-preview>${avatar(p,'lg')}</div>
             <div class="v4-photo-editor-copy">
               <b>${uiMarkup("Profile photo")}</b>
-              <p>This image is public. Choose JPG, PNG or WebP up to 5 MB. Drag to position, zoom, and confirm the preview before saving.</p>
+              <p>Choose a JPG, PNG or WebP up to 5 MB. Drag and zoom to frame your photo.</p>
               <input class="sr-only" type="file" name="profileImage" accept="image/jpeg,image/png,image/webp" data-profile-photo-input>
               <div class="v4-photo-editor-actions">
                 <button class="btn btn-secondary" type="button" data-profile-photo-choose>${hasPhoto ? uiMarkup("Choose a new photo") : uiMarkup("Choose photo")}</button>
@@ -3054,7 +3064,7 @@ function openEditProfile() {
           </section>
 
           <section class="profile13-public-fields">
-            <div class="profile13-editor-note">${icon('info',16)}<p><b>These fields are public.</b> They can appear next to your posts.</p></div>
+            <div class="profile13-editor-note">${icon('info',16)}<p><b>Public profile</b> · Your name, photo, username and bio are visible to others.</p></div>
 
             <div class="field">
               <label>${uiMarkup("Public name")}</label>
@@ -3268,23 +3278,23 @@ async function handleClick(event) {
     openAppearance();
     return;
   }
-  const settingsTabEl = event.target.closest('[data-settings-tab]');
-  if (settingsTabEl) { settingsTab = settingsTabEl.dataset.settingsTab || 'overview'; renderSettings(); return; }
-
   const themeChoice = event.target.closest('[data-settings-theme]');
   if (themeChoice) {
     const theme = themeChoice.dataset.settingsTheme;
     if (!APPEARANCE_OPTIONS.some(([value]) => value === theme)) return;
-    themeChoice.disabled = true;
+    const choices = themeChoice.closest('.settings25-theme-options');
+    if (choices.getAttribute('aria-busy') === 'true') return;
+    choices.setAttribute('aria-busy','true');
     try {
       const saved = await persistCurrentSettings({ theme });
       toast(saved.__localOnly
         ? `${appearanceLabel(theme)} is active on this device.`
         : `${appearanceLabel(theme)} appearance saved.`, 'success');
-      renderSettings();
+      syncThemeChoices();
     } catch (error) {
-      themeChoice.disabled = false;
       toast(humanError(error), 'error');
+    } finally {
+      choices.removeAttribute('aria-busy');
     }
     return;
   }
@@ -3298,7 +3308,10 @@ async function handleClick(event) {
     try {
       await persistCurrentSettings({ [key]: !Boolean(currentUserSettings[key]) });
       toast("Setting saved.", 'success');
-      renderSettings();
+      const enabled = Boolean(currentUserSettings[key]);
+      settingsToggle.classList.toggle('active',enabled);
+      settingsToggle.setAttribute('aria-pressed', String(enabled));
+      settingsToggle.disabled = false;
     } catch (error) {
       settingsToggle.disabled = false;
       toast(humanError(error), 'error');
@@ -3364,6 +3377,7 @@ async function handleClick(event) {
     return;
   }
   if(event.target.closest('[data-retry-boot]')){appStarted=false;await boot();return;}
+  if (event.target.closest('[data-reload-member]')) { renderRoute(); return; }
   if(event.target.closest('[data-retry-profile]')){if(state.user)await handleAuthChange(state.user);return;}
   const confirmation=event.target.closest('[data-verify-check]');
   if(confirmation) {
@@ -3540,7 +3554,7 @@ async function handleClick(event) {
   }
   if (event.target.closest('[data-restore-hidden]')) {
     if (!saveFeedPreference(state.user?.uid, 'hidden', [])) { toast("Couldn’t restore hidden posts.", 'error'); return; }
-    renderSettings();
+    event.target.closest('[data-restore-hidden]').remove();
     toast("Hidden posts restored.");
     return;
   }
@@ -3626,7 +3640,7 @@ async function handleSubmit(event) {
     const value = String(new FormData(form).get('words') || '');
     const words = [...new Set(value.split(/[,\n]/).map(word => word.trim().slice(0, 80)).filter(Boolean))].slice(0, 50);
     if (!saveFeedPreference(state.user?.uid, 'words', words)) { toast("Couldn’t save muted words.", 'error'); return; }
-    renderSettings();
+    form.elements.words.value = words.join(', ');
     toast("Muted words saved.");
     return;
   }
@@ -4223,7 +4237,7 @@ async function handleAppearanceChange(event) {
   fieldset.disabled = true;
   try {
     await persistCurrentSettings({ theme: input.value });
-    if (currentRoute() === 'settings') renderSettings();
+    if (currentRoute() === 'settings') syncThemeChoices();
   } catch (error) {
     const selected = [...fieldset.querySelectorAll('input')].find(option => option.value === currentUserSettings.theme);
     if (selected) selected.checked = true;
