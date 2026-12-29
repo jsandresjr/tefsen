@@ -24,7 +24,7 @@ import {
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=109';
+} from './services/data-service.js?v=110';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
 import { buildNotificationCenterModel, groupNotificationsByDate } from './services/notification-service.js?v=106';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
@@ -33,9 +33,9 @@ import {
   APPEARANCE_OPTIONS, appearanceLabel, defaultUserSettings, isDevicePalette,
   normalizeUserSettings, readSettingsCache, writeSettingsCache, buildSettingsModel,
   applyNotificationPreferences, applyRuntimeSettings
-} from './services/settings-service.js?v=109';
-import { createPublicFeedView, seriesNavigationMarkup } from './public-feed-view.js?v=109';
-import { brandMark, signalArtwork } from './signal-design.js?v=108';
+} from './services/settings-service.js?v=110';
+import { createPublicFeedView, seriesNavigationMarkup } from './public-feed-view.js?v=110';
+import { brandMark, signalArtwork } from './signal-design.js?v=110';
 import { validPublicEntryId, mergePublicFeedPage } from './services/public-feed-model.mjs?v=88';
 import { readPublicFeed } from './services/public-feed-service.js?v=90';
 import { topics, replyAudiences, ownOption, hasOutsideLink, formatCommunityText } from './services/community-options.mjs?v=87';
@@ -265,8 +265,7 @@ function verifiedMark(value, role) {
   if (!active) return '';
   const normalized = normalizeRole(role);
   const lower = normalized.toLowerCase();
-  const isUniversity = lower.includes('university') || /(^|\s)uni(\s|$)/.test(lower) || lower.includes('campus student');
-  const tone = lower.includes('admin') ? 'admin' : isUniversity ? 'university' : 'student';
+  const tone = lower.includes('admin') ? 'admin' : 'member';
   const label = uiMarkup(lower.includes('admin') ? 'Admin verified' : 'Verified member');
   return `<span class="verified-badge verified-${tone}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path class="verified-badge-fill" d="M12 2.3l2.2 1.5 2.7-.2 1.1 2.5 2.4 1.3-.5 2.7 1.5 2.2-1.5 2.2.5 2.7-2.4 1.3-1.1 2.5-2.7-.2L12 21.7l-2.2-1.5-2.7.2L6 17.9l-2.4-1.3.5-2.7L2.6 12l1.5-2.2-.5-2.7L6 5.8l1.1-2.5 2.7.2L12 2.3Z"/><path class="verified-badge-check" d="m8.1 12.2 2.4 2.4 5.4-5.5"/></svg></span>`;
 }
@@ -597,7 +596,7 @@ async function handleAuthChange(user) {
       if(state.user?.uid!==userId)return;
       feedHasLoaded=true;
       console.error(error);
-      toast("Could not load posts. Check Firestore rules and collection mapping.", 'error');
+      toast("Couldn’t load posts. Check your connection and try again.", 'error');
       refreshFeedViews();
     });
     stopFollowing = subscribeFollowingFeed(state.mode, userId, feed => {
@@ -673,7 +672,7 @@ function trackMemberActivity(viewer) {
   };
 }
 
-function loadingScreen(text = 'Opening Tefsen Web…') {
+function loadingScreen(text = 'Opening Tefsen…') {
   return `<main id="app-main" class="signal-launch" tabindex="-1">
     ${brandMark()}<p role="status">${uiMarkup(text)}</p>
   </main>`;
@@ -793,7 +792,7 @@ function renderShell(content, options = {}) {
     normalizeRenderedAccessibility(region);
     return;
   }
-  const showProfileActive = route === 'saved' || (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
+  const showProfileActive = (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
   const entering = lastRenderedRoute && lastRenderedRoute !== route;
   const targetScroll=lastRenderedRoute===route?window.scrollY:(scrollByRoute.get(route)||0);
   if(lastRenderedRoute && lastRenderedRoute!==route)scrollByRoute.set(lastRenderedRoute,window.scrollY);
@@ -802,10 +801,10 @@ function renderShell(content, options = {}) {
     <div class="app-shell tefsen-text-social" data-social-shell="${escapeHTML(shellKey)}">
       <header class="topbar social-topbar">
         <button class="topbar-brand social-brand" type="button" data-route="home" aria-label="${uiMarkup("Tefsen home")}">
-          ${brandMark()}
+          ${brandMark()}<span class="eclipse-name">Tefsen</span>
         </button>
         <div class="topbar-actions">
-          <button class="icon-button" type="button" data-route="search" aria-keyshortcuts="Control+K Meta+K" title="${uiMarkup("Search people and posts")} (Ctrl/⌘ K)" aria-label="${uiMarkup("Search people and posts")}">${icon('search',22)}</button>
+          <button class="icon-button" type="button" data-route="search" aria-keyshortcuts="Control+K Meta+K" title="${uiMarkup("Search people and posts")} (Ctrl/⌘ K)" aria-label="${uiMarkup("Search people and posts")}">${icon('search',20)}<span class="desktop-label">${uiMarkup("Search people and posts")}</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
           <button class="icon-button" type="button" data-profile-menu aria-label="${uiMarkup("More options")}" aria-haspopup="menu" aria-expanded="${state.ui.profileMenu ? 'true' : 'false'}">${icon('more',22)}</button>
         </div>
       </header>
@@ -816,9 +815,14 @@ function renderShell(content, options = {}) {
         <div class="social-dock">
           <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="${uiMarkup("Home")}" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>${uiMarkup("Home")}</span></button>
           <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" ${route === 'notifications' ? 'aria-current="page"' : ''}><span class="social-dock-icon">${icon('bell',22)}<small data-unread-badge hidden aria-hidden="true"></small></span><span>${uiMarkup("Alerts")}</span></button>
+          ${[['saved','bookmark','Saved posts'], ...(state.mode === 'firebase' ? [['library/drafts','edit','My Writing']] : [])].map(([path,glyph,label])=>{
+            const active=route === path.split('/')[0];
+            return `<button type="button" class="desktop-nav ${active ? 'active' : ''}" data-route="${path}" ${active ? 'aria-current="page"' : ''}>${icon(glyph,22)}<span>${uiMarkup(label)}</span></button>`;
+          }).join('')}
           <button class="${showProfileActive ? 'active' : ''}" type="button" data-route="profile" aria-label="${uiMarkup("Profile")}" ${showProfileActive ? 'aria-current="page"' : ''}>${icon('user',22)}<span>${uiMarkup("Profile")}</span></button>
+          <button type="button" class="desktop-nav ${route === 'settings' ? 'active' : ''}" data-route="settings" ${route === 'settings' ? 'aria-current="page"' : ''}>${icon('settings',22)}<span>${uiMarkup("Settings and privacy")}</span></button>
         </div>
-        <button class="social-dock-post" type="button" data-action="compose" aria-label="${uiMarkup("Create post")}">${icon('plus',18)}<span>${uiMarkup("Post")}</span></button>
+        <button class="social-dock-post" type="button" data-action="compose" aria-label="${uiMarkup("Create post")}">${icon('plus',19)}<span>${uiMarkup("New post")}</span></button>
       </nav>
     </div>
     ${state.ui.profileMenu ? renderProfileDropdown() : ''}`;
@@ -833,11 +837,12 @@ function renderProfileDropdown() {
     <section class="dropdown profile-dropdown" data-dropdown role="menu" aria-label="${uiMarkup("Account menu")}">
       <div class="dropdown-user" role="presentation">${avatar(p,'sm')}<div><b>${escapeHTML(p.fullName || uiText('Tefsen member'))}</b>${username ? `<small>@${escapeHTML(username)}</small>` : ''}</div></div>
       <button type="button" data-route="profile" role="menuitem" tabindex="-1">${icon('user',17)} <span>${uiMarkup("Your profile")}</span></button>
+      ${state.mode === 'firebase' ? `<button type="button" data-route="library/drafts" role="menuitem" tabindex="-1">${icon('edit',17)} <span>${uiMarkup("My Writing")}</span></button>` : ''}
       <button type="button" data-route="saved" role="menuitem" tabindex="-1">${icon('bookmark',17)} <span>${uiMarkup("Saved posts")}</span></button>
       <div class="dropdown-separator" role="separator"></div>
       <button type="button" data-open-appearance role="menuitem" tabindex="-1">${icon('palette',17)} <span>${uiMarkup("Appearance")}</span></button>
       <button type="button" data-route="settings" role="menuitem" tabindex="-1">${icon('settings',17)} <span>${uiMarkup("Settings and privacy")}</span></button>
-      <button type="button" data-route="subscription" role="menuitem" tabindex="-1">${icon('info',17)} <span>Tefsen Plus · Pro</span></button>
+      <button type="button" data-route="subscription" role="menuitem" tabindex="-1">${icon('info',17)} <span>Tefsen Plus &amp; Pro</span></button>
       ${adminCapability ? `<button type="button" data-route="admin" role="menuitem" tabindex="-1">${icon('check',17)} ${uiMarkup("Moderation")}</button>` : ''}
       <div class="dropdown-separator" role="separator"></div>
       <button type="button" class="dropdown-danger" data-logout role="menuitem" tabindex="-1">${icon('logout',17)} ${uiMarkup("Sign out")}</button>
@@ -1175,11 +1180,20 @@ function postCard(post) {
     ${topicLink(post.topic)}
     <footer class="post-actions">
       <button class="action-btn like ${liked ? 'active' : ''}" data-like="${escapeHTML(post.id)}" aria-pressed="${liked}" aria-label="${uiMarkup("Like post")}">${icon('heart',21)}<span class="action-count">${formatCount(post.likeCount)}</span></button>
-      <button class="action-btn" data-route="post/${encodeURIComponent(post.id)}" aria-label="${uiMarkup("Read replies")}">${icon('comment',20)}<span class="action-count">${formatCount(post.commentCount)}</span></button>
+      <button class="action-btn" data-route="post/${encodeURIComponent(post.id)}" aria-label="${uiMarkup("Read replies")}">${icon('comment',20)}<span class="action-count">${formatCount(post.commentCount)}</span>${post.commentCount === 0 && (!post.replyAudience || post.replyAudience === 'everyone') && !ownsPost(post,state.user?.uid) ? `<span class="first-reply">${uiMarkup("Be the first to reply.")}</span>` : ''}</button>
       <button class="action-btn ${saved ? 'active' : ''}" data-save="${escapeHTML(post.id)}" aria-label="${uiMarkup("Save post")}" aria-pressed="${saved}">${icon('bookmark',21)}</button>
     </footer>
   </article>`;
 }
+function topicDirectory(followed) {
+  const order = [...new Set([...followed.filter(id => ownOption(topics,id)), ...Object.keys(topics)])];
+  return `<aside class="topic-directory" aria-label="${uiMarkup("Topics")}">
+    <div class="topic-landscape">${signalArtwork()}</div>
+    <h2>${uiMarkup("Topics")}</h2>
+    ${order.map(id=>`<a href="#/topic/${id}"><span aria-hidden="true">#</span>${uiMarkup(topics[id])}${icon(followed.includes(id)?'check':'arrow-right',16)}</a>`).join('')}
+  </aside>`;
+}
+
 function homeTopicsMarkup(followed, open) {
   const followedIds = new Set(followed.filter(id => ownOption(topics, id)));
   const links = ids => ids.map(id => `<a href="#/topic/${id}" data-home-topic="${id}">${uiMarkup(topics[id])}</a>`).join('');
@@ -1245,17 +1259,22 @@ async function renderHome(switchFeed = false) {
     cards = `<section class="social-empty"><div>${icon('message',28)}</div><h2>Start a conversation</h2><p>Share a thought, a question, or something you learned.</p><button class="social-secondary" type="button" data-action="compose">${uiMarkup("Write a post")}</button></section>`;
   }
   const content = `${demoBanner()}
+    <div class="home-layout">
+    <section class="home-stream" aria-label="${uiMarkup('Home')}">
     <div class="home-toolbar">
       <div class="social-feed-tabs" role="group" aria-label="${uiMarkup("Feed selection")}" data-selected-feed="${following ? 'following' : 'recent'}">
         <span class="home-feed-indicator" aria-hidden="true"></span>
-        <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">${uiMarkup("Public feed")}</button>
+        <button type="button" class="${following ? '' : 'active'}" data-feed-tab="recent" aria-pressed="${!following}">${uiMarkup("Latest posts")}</button>
         <button type="button" class="${following ? 'active' : ''}" data-feed-tab="following" aria-pressed="${following}">${uiMarkup("Following")}</button>
       </div>
       ${homeTopicsMarkup(visibleFollowedTopics, topicsControl?.open)}
     </div>
     ${following && state.mode === 'firebase' ? `<div class="social-thread-tools">${privateFollowingLists?.length ? `<label>Show <select class="select" data-following-list-filter><option value="">${uiMarkup("All following")}</option>${privateFollowingLists.map(list => `<option value="${escapeHTML(list.id)}" ${list.id === selectedFollowingList ? 'selected' : ''}>${escapeHTML(list.name)}</option>`).join('')}</select></label>` : ''}<button type="button" class="social-secondary" data-following-lists>${uiMarkup("Manage lists")}</button></div>` : ''}
     ${following && followingFeed?.partial ? `<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>` : ''}
-    <div class="social-feed-list" aria-live="polite">${cards}</div>`;
+    <div class="social-feed-list" aria-live="polite">${cards}</div>
+    </section>
+    ${topicDirectory(visibleFollowedTopics)}
+    </div>`;
   renderShell(content,{right:false});
   if (focusedTopic) {
     const nextTopics = root.querySelector('.home-topics');
@@ -2157,7 +2176,6 @@ async function renderProfile(userId = '', activity = '') {
   const handle=profile?.username ? '@'+String(profile.username).replace(/^@/,'') : '';
   const accountDate = timestampToDate(profile?.accountCreatedAtMillis || profile?.createdAt);
   const joined = accountDate ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(accountDate) : '';
-  const school = profile?.university || profile?.school;
   const bio = String(profile?.bio || '').trim();
   const stats = [['Posts', posts.length], ['Followers', profile?.followerCount], ['Following', profile?.followingCount]];
   const content = `${demoBanner()}<section class="social-profile">
@@ -2179,9 +2197,8 @@ async function renderProfile(userId = '', activity = '') {
             : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? "replies" : "posts"}</button>`}
         </div>
       </div>
-      ${bio || school ? `<div class="social-profile-details">
+      ${bio ? `<div class="social-profile-details">
         ${bio ? `<p class="social-bio">${escapeHTML(bio)}</p>` : ''}
-        ${school ? `<p class="social-school">${icon('globe',16)} <span>${escapeHTML(school)}</span></p>` : ''}
       </div>` : ''}
       <dl class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
         .map(([label, value]) => `<div><dt>${uiMarkup(label)}</dt><dd>${formatCount(value)}</dd></div>`).join('')}</dl>
@@ -4324,6 +4341,6 @@ document.addEventListener('keydown', event => {
   }
 });
 
-if ('serviceWorker' in navigator) window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+if ('serviceWorker' in navigator) window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).catch(()=>{}));
 
 boot();

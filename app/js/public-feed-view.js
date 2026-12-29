@@ -1,16 +1,16 @@
 import { escapeHTML, icon } from './utils.js';
 import { languagePickerMarkup, uiText, uiMarkup } from './interface-language.mjs?v=92';
 import { mergePublicFeedPage, validPublicEntryId } from './services/public-feed-model.mjs?v=88';
-import { readPublicFeed } from './services/public-feed-service.js?v=88';
+import { readPublicFeed } from './services/public-feed-service.js?v=90';
 import { communityPostTitle } from './services/text-first-workflow.mjs?v=109';
-import { brandMark, signalArtwork } from './signal-design.js?v=108';
+import { brandMark, signalArtwork } from './signal-design.js?v=110';
 import { topics, formatCommunityText } from './services/community-options.mjs?v=87';
 
 export function feedIntroMarkup(compact = false) {
   const heading = compact ? 'h2' : 'h1';
   return `<section class="signal-panel feed-intro${compact ? ' feed-intro-compact' : ''}">
     ${signalArtwork(!compact)}
-    <p>${uiMarkup("Open to everyone")}</p><${heading}>${uiMarkup("Written in public.")}</${heading}>
+    <p>${uiMarkup("Open to everyone")}</p><${heading}>${uiMarkup("Be the first to reply.")}</${heading}>
   </section>`;
 }
 
