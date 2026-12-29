@@ -514,5 +514,21 @@
   "{0} replies": "{0} respuestas",
   "{0} unread replies": "{0} respuestas sin leer",
   "{0} votes": "{0} votos",
-  "{0}, {1} unread notifications": "{0}, {1} notificaciones sin leer"
+  "{0}, {1} unread notifications": "{0}, {1} notificaciones sin leer",
+  "No unread notifications": "No hay notificaciones sin leer",
+  "See all notifications": "Ver todas las notificaciones",
+  "You’re all caught up": "Estás al día",
+  "Replies and activity from your community will appear here.": "Aquí aparecerán las respuestas y la actividad de tu comunidad.",
+  "{0} unread": "{0} sin leer",
+  "My Writing": "Mis escritos",
+  "Scheduled": "Programadas",
+  "Archives": "Archivo",
+  "Drafts, scheduled posts and archives": "Borradores, publicaciones programadas y archivo",
+  "Continue writing": "Seguir escribiendo",
+  "Saved on this device": "Guardados en este dispositivo",
+  "Delete saved draft?": "¿Eliminar el borrador guardado?",
+  "Edit scheduled post": "Editar publicación programada",
+  "Cancel scheduled post": "Cancelar publicación programada",
+  "Restore post": "Restaurar publicación",
+  "Remove failed post": "Eliminar publicación fallida"
 }
