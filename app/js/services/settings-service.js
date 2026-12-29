@@ -3,15 +3,15 @@ const SETTINGS_SCHEMA_VERSION = 2;
 
 export const APPEARANCE_OPTIONS = [
   ['system', 'Use device setting', 'Follows your device’s appearance.'],
-  ['light', 'Light', 'Paper, charcoal, and citron.'],
-  ['dark', 'Dark', 'Deep charcoal with electric citron.'],
+  ['light', 'Light', 'Warm white with deep rose accents.'],
+  ['dark', 'Dark', 'Soft black with coral and orange accents.'],
   ['midnight', 'Midnight Ink', 'Indigo with violet and icy blue.'],
   ['ember', 'Ember Studio', 'Oxblood with amber and rose.'],
   ['lagoon', 'Lagoon', 'Deep teal with seafoam and periwinkle.'],
   ['graphite', 'Graphite', 'Near-black with silver accents.']
 ];
 const APPEARANCE_BACKGROUNDS = {
-  light: '#f2f2eb', dark: '#141715', midnight: '#101222',
+  light: '#fff9f4', dark: '#121114', midnight: '#101222',
   ember: '#201317', lagoon: '#0c1b20', graphite: '#101010'
 };
 

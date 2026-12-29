@@ -55,7 +55,7 @@ function openShareSheet(postId) {
         <header class="modal-head">
           <div>
             <h2 id="stage1-share-title">Share post</h2>
-            <p>Choose how you want to share this Tefsen question.</p>
+            <p>Choose how you want to share this Tefsen post.</p>
           </div>
           <button class="close-btn" type="button" data-stage1-share-close aria-label="Close share options">×</button>
         </header>
@@ -64,7 +64,7 @@ function openShareSheet(postId) {
           <button type="button" data-stage1-share="telegram"><span>Telegram</span><small>Share to Telegram</small></button>
           <button type="button" data-stage1-share="messenger"><span>Messenger</span><small>Open Messenger if available</small></button>
           <button type="button" data-stage1-share="email"><span>Email</span><small>Send with your mail app</small></button>
-          <button type="button" data-stage1-share="copy"><span>Copy link</span><small>Copy the direct question link</small></button>
+          <button type="button" data-stage1-share="copy"><span>Copy link</span><small>Copy the direct post link</small></button>
           <button type="button" data-stage1-share="more"><span>More options</span><small>Use your device share menu</small></button>
         </div>
       </section>
@@ -96,7 +96,7 @@ async function handleShareChoice(button) {
     setTimeout(async () => {
       if (document.visibilityState === 'visible') {
         if (navigator.share) {
-          try { await navigator.share({ title: 'Tefsen question', url }); } catch {}
+          try { await navigator.share({ title: 'Tefsen post', url }); } catch {}
         } else if (await copyShareLink(url)) {
           showShareFeedback('Messenger unavailable — link copied instead.');
         }
