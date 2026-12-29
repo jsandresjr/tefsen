@@ -1,0 +1,3 @@
+# Publish Android verification with GitHub Pages.
+include:
+  - ".well-known"
