@@ -1,5 +1,6 @@
 import {hasPro, restricted, discover, creatorReport, templates, appendTemplate, localDay, recentUnique} from './member-tools.mjs?v=112';
-import {memberCall, pendingRequests, watchRestrictions} from './member-network.js?v=112';
+import {memberCall, pendingRequests, watchRestrictions, liveMembers} from './member-network.js?v=113';
+import {createPlaySpace} from './play-space.mjs?v=113';
 import {membership} from './services/membership.mjs';
 import { writingPages, writingHeading, hasWritingDraft } from './my-writing.mjs?v=111';
 import { initFirebase, appCheck, auth } from './firebase-client.js';
@@ -28,7 +29,7 @@ import {
   hydratePostLikeState
 } from './services/data-service.js?v=112';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
-import { buildNotificationCenterModel, groupNotificationsByDate } from './services/notification-service.js?v=106';
+import { buildNotificationCenterModel, groupNotificationsByDate } from './services/notification-service.js?v=113';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
 import { buildPrivacyRequestMailto } from './services/privacy-request-service.js';
 import {
@@ -479,6 +480,7 @@ function refreshFeedViews() {
 }
 
 async function handleAuthChange(user) {
+  playSpace.connect(null);
   const previousUser = state.user;
   if (previousUser && previousUser.uid !== user?.uid) modalRoot.innerHTML = '';
   if (previousUser?.uid !== user?.uid) for (const key of undoableReplies.keys()) cancelQueuedReply(key);
@@ -554,6 +556,7 @@ async function handleAuthChange(user) {
     },user.uid));
     if(state.user?.uid!==userId)return;
     setState({profile});
+    playSpace.connect(user);
     scheduleMembershipExpiry();
     if (state.mode === 'firebase' && user.emailVerified) stopMemberActivity = trackMemberActivity(user);
     stopOwnPhoto = watchOwnProfilePhoto(state.mode, user, photo => {
@@ -579,6 +582,7 @@ async function handleAuthChange(user) {
         if (state.user !== user) return;
         blocksFailed = !ids;
         blocked = ids;
+        playSpace.restrict();
         if (currentRoute() === 'home') void renderHome();
         if (currentRoute() === 'profile' && routeParts()[1] && ids?.has(routeParts()[1])) renderRoute();
         if (modalRoot.querySelector('[data-writers]')) modalRoot.innerHTML = '';
@@ -669,7 +673,7 @@ async function handleAuthChange(user) {
       }),currentUserSettings);
       setState({notifications:model.items,unreadCount:model.unreadCount});
       if (currentRoute() === 'post') activeThreadTools?.refreshReactions();
-      else renderRoute();
+      else if (!['chats','games'].includes(currentRoute())) renderRoute();
     }).catch(error=>console.warn('Optional account data unavailable',error));
   }catch(error){
     if(state.user?.uid!==userId)return;
@@ -823,7 +827,7 @@ function renderShell(content, options = {}) {
   }
   const showProfileActive = (route === 'profile' && (!routeParts()[1] || routeParts()[1] === state.user?.uid));
   const entering = lastRenderedRoute && lastRenderedRoute !== route;
-  const resetScroll = ['settings','profile','library','topic'].includes(route);
+  const resetScroll = ['settings','profile','library','topic','chats','games'].includes(route);
   const targetScroll = resetScroll ? 0 : lastRenderedRoute === route ? window.scrollY : (scrollByRoute.get(route) || 0);
   if(lastRenderedRoute && lastRenderedRoute!==route)scrollByRoute.set(lastRenderedRoute,window.scrollY);
   lastRenderedRoute=route;
@@ -845,7 +849,9 @@ function renderShell(content, options = {}) {
         <div class="social-dock">
           <button class="${route === 'home' ? 'active' : ''}" type="button" data-route="home" aria-label="${uiMarkup("Home")}" ${route === 'home' ? 'aria-current="page"' : ''}>${icon('home',22)}<span>${uiMarkup("Home")}</span></button>
           <button class="${route === 'notifications' ? 'active' : ''}" type="button" data-route="notifications" ${route === 'notifications' ? 'aria-current="page"' : ''}><span class="social-dock-icon">${icon('bell',22)}<small data-unread-badge hidden aria-hidden="true"></small></span><span>${uiMarkup("Alerts")}</span></button>
-          ${[['saved','bookmark','Saved posts'], ...(state.mode === 'firebase' ? [['library/drafts','edit','My Writing']] : [])].map(([path,glyph,label])=>{
+          ${state.mode === 'firebase' ? `<button type="button" class="${route==='chats'?'active':''}" data-route="chats" ${route==='chats'?'aria-current="page"':''}>
+            <span class="social-dock-icon">${icon('message',22)}<small data-message-badge hidden></small></span><span>Chats</span></button>` : ''}
+          ${[['saved','bookmark','Saved posts'], ...(state.mode === 'firebase' ? [['library/drafts','edit','My Writing'],['games','trophy','Games']] : [])].map(([path,glyph,label])=>{
             const active=route === path.split('/')[0];
             return `<button type="button" class="desktop-nav ${active ? 'active' : ''}" data-route="${path}" ${active ? 'aria-current="page"' : ''}>${icon(glyph,22)}<span>${uiMarkup(label)}</span></button>`;
           }).join('')}
@@ -856,6 +862,7 @@ function renderShell(content, options = {}) {
       </nav>
     </div>
     ${state.ui.profileMenu ? renderProfileDropdown() : ''}`;
+  playSpace.badges();
   refreshUnreadBadge(root);
   normalizeRenderedAccessibility(root);
   requestAnimationFrame(()=>{if(currentRoute()===route)window.scrollTo(0,targetScroll);});
@@ -868,6 +875,7 @@ function renderProfileDropdown() {
       <div class="dropdown-user" role="presentation">${avatar(p,'sm')}<div><b>${escapeHTML(p.fullName || uiText('Tefsen member'))}</b>${username ? `<small>@${escapeHTML(username)}</small>` : ''}</div></div>
       <button type="button" data-route="profile" role="menuitem" tabindex="-1">${icon('user',17)} <span>${uiMarkup("Your profile")}</span></button>
       ${state.mode === 'firebase' ? `<button type="button" data-route="library/drafts" role="menuitem" tabindex="-1">${icon('edit',17)} <span>${uiMarkup("My Writing")}</span></button>` : ''}
+      ${state.mode === 'firebase' ? `<button type="button" data-route="games" role="menuitem" tabindex="-1">${icon('trophy',17)} <span>Games</span></button>` : ''}
       <button type="button" data-route="saved" role="menuitem" tabindex="-1">${icon('bookmark',17)} <span>${uiMarkup("Saved posts")}</span></button>
       <div class="dropdown-separator" role="separator"></div>
       <button type="button" data-open-appearance role="menuitem" tabindex="-1">${icon('palette',17)} <span>${uiMarkup("Appearance")}</span></button>
@@ -1256,6 +1264,8 @@ function homeTopicsMarkup(followed, open) {
 let stopRestrictions = null;
 let blocksFailed = false;
 let blocked = new Set();
+const playSpace = createPlaySpace({state, shell:renderShell, avatar, profile:getUserById,
+  call:memberCall, watch:liveMembers, blocked:()=>blocked, host:root});
 let discoveryMode = '';
 let suggestedWriters = [];
 let topicRevision = 0;
@@ -2469,7 +2479,9 @@ async function renderProfile(userId = '', activity = '') {
           <div class="social-profile-actions">
             ${profile?.isPrivate === true ? `<span>${icon('lock', 13)} ${uiMarkup("Private")}</span>` : ''}
             ${followLabel ? `<button class="social-secondary" type="button" data-profile-follow="${escapeHTML(userId)}" data-follow-action="${followStatus === 'none'}" ${followPending ? 'disabled' : ''}>${followPending ? 'Please wait…' : followLabel}</button>` : ''}
-            ${followStatus === 'following' ? `<button type="button" class="social-secondary" data-following-lists="${escapeHTML(userId)}">Manage lists</button>` : ''}
+            ${followStatus === 'following' ? `<button type="button" class="social-secondary" data-route="chats/${encodeURIComponent(targetUid)}">${icon('message',16)} Chat</button>
+              <button type="button" class="social-secondary" data-route="games/challenge/${encodeURIComponent(targetUid)}">${icon('trophy',16)} Challenge to chess</button>
+              <button type="button" class="social-secondary" data-following-lists="${escapeHTML(userId)}">Manage lists</button>` : ''}
             ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} ${uiMarkup("Edit profile")}</button>
                 ${hasPro(profile) ? '<button type="button" class="social-secondary" data-period="7">Creator analytics</button>' : ''}`
               : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? "replies" : "posts"}</button>`}
@@ -3134,6 +3146,7 @@ function renderRoute() {
     history.replaceState(history.state, '', '#/home');
     route = 'home';
   }
+  if (!['chats','games'].includes(route)) playSpace.leave();
   if (route !== 'topic') topicVisit = null;
   if (!state.user) {
     if (route === 'topic') { guestFeed.leave(); void renderTopic(param); return; }
@@ -3170,6 +3183,8 @@ function renderRoute() {
     case 'library': if (writingPages.has(param)) void renderPostLibrary(param); else go('library/drafts'); break;
     case 'notifications': renderNotifications(); break;
     case 'roundup': if (/^weekly_roundup_\d{4}-\d{2}-\d{2}$/.test(param || '')) void renderWeeklyRoundup(param); else go('notifications'); break;
+    case 'chats':
+    case 'games': playSpace.open(route,param,param2); break;
     case 'messages': go('home'); break;
     case 'leaderboard': go('home'); break;
     case 'profile': renderProfile(param || '', param2 || ''); break;
