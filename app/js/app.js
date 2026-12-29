@@ -1,3 +1,5 @@
+import {hasPro, restricted, discover, creatorReport, templates, appendTemplate, localDay, recentUnique} from './member-tools.mjs?v=112';
+import {memberCall, pendingRequests, watchRestrictions} from './member-network.js?v=112';
 import {membership} from './services/membership.mjs';
 import { writingPages, writingHeading, hasWritingDraft } from './my-writing.mjs?v=111';
 import { initFirebase, appCheck, auth } from './firebase-client.js';
@@ -18,13 +20,13 @@ import {
 import { state, setState } from './store.js';
 import { observeAuth, signIn, register, signInGoogle, resetPassword, logout, sendConfirmationEmail, refreshConfirmationStatus, NEW_PASSWORD_MIN_LENGTH } from './services/auth-service.js?v=82';
 import {
-  getProfile, watchOwnProfilePhoto, watchTopicPreferences, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, enrichPostAuthor, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
+  getProfile, readProfilePosts, watchOwnProfilePhoto, watchTopicPreferences, subscribePosts, subscribeFollowingFeed, createPost, deletePost, getPost, enrichPostAuthor, watchPostAvailability, getReactionIds, getSavedCommunityPosts, toggleLike, toggleSave,
   subscribeComments, addComment, getNotifications, getNotificationReadIds, getSyncedNotificationReadIds, markNotificationRead, markNotificationsRead,
   getUserSettings, saveUserSettings,
   searchAll, updateUserProfile, removeProfilePhoto,
   normalizeUser, getUserById, getProfileFollowStatus, getWebPostingPolicy, getDailyPostUsage,
   hydratePostLikeState
-} from './services/data-service.js?v=110';
+} from './services/data-service.js?v=112';
 import { isPublicProfileActivity, validatePublicProfileDraft } from './services/public-profile-service.js';
 import { buildNotificationCenterModel, groupNotificationsByDate } from './services/notification-service.js?v=106';
 import { buildAppCheckReadiness } from './services/app-check-readiness-service.js';
@@ -216,6 +218,8 @@ const undoableReplies = new Map();
 let adminCapability = false;
 let currentAdminReports = [];
 let profileRenderVersion = 0;
+let profileActivityPosts = [];
+let refreshProfilePosts = null;
 const followRequests = new Set();
 let settingsTab = 'overview';
 let currentUserSettings = defaultUserSettings();
@@ -467,10 +471,10 @@ function refreshFeedViews() {
   const viewer = state.user;
   feedDrawFrame = requestAnimationFrame(() => {
     feedDrawFrame = 0;
-    const [route, profileId] = routeParts();
+    const [route] = routeParts();
     if (viewer !== state.user) return;
     if (route === 'home') void renderHome();
-    if (route === 'profile' && (!profileId || profileId === viewer?.uid)) renderRoute();
+    if (route === 'profile') refreshProfilePosts?.();
   });
 }
 
@@ -485,6 +489,8 @@ async function handleAuthChange(user) {
     } catch {}
   }
   authStatusKnown = true;
+  profileActivityPosts = [];
+  refreshProfilePosts = null;
   stopPosts?.();stopPosts=null;
   cancelAnimationFrame(feedDrawFrame);feedDrawFrame=0;
   stopOwnPhoto?.();stopOwnPhoto=null;
@@ -506,6 +512,13 @@ async function handleAuthChange(user) {
   savedFolders = [];
   activeSavedFolder = null;
   followedTopics = null;
+  topicRevision++;
+  topicsUnavailable = topicsLoading = false;
+  stopRestrictions?.();
+  stopRestrictions = null;
+  blocked = new Set();
+  discoveryMode = '';
+  suggestedWriters = [];
   privateFollowingLists = null;
   selectedFollowingList = '';
   postSearchFilters = { author: '', days: 0, polls: false };
@@ -549,7 +562,8 @@ async function handleAuthChange(user) {
       setState({ profile: { ...state.profile, ...photo }, posts: state.posts.map(post =>
         postBelongsToUser(post, userId) ? { ...post, authorPhotoUrl: photo.photoUrl } : post) });
       const [route, profileId] = routeParts();
-      if (route === 'home' || (route === 'profile' && (!profileId || profileId === userId))) refreshFeedViews();
+      if (route === 'home') refreshFeedViews();
+      if (route === 'profile' && (!profileId || profileId === userId)) renderRoute();
     });
     // Auth + essential profile are sufficient to render. Other account calls
     // are optional and must never leave the app on a perpetual spinner.
@@ -557,7 +571,19 @@ async function handleAuthChange(user) {
       history.replaceState(null, '', authReturnPath());
     }
     renderRoute();
-    if (state.mode === 'firebase') observeTopicPreferences(user);
+    if (state.mode === 'firebase') {
+      observeTopicPreferences(user);
+      blocksFailed = false;
+      blocked = null;
+      stopRestrictions = watchRestrictions(user, ids => {
+        if (state.user !== user) return;
+        blocksFailed = !ids;
+        blocked = ids;
+        if (currentRoute() === 'home') void renderHome();
+        if (currentRoute() === 'profile' && routeParts()[1] && ids?.has(routeParts()[1])) renderRoute();
+        if (modalRoot.querySelector('[data-writers]')) modalRoot.innerHTML = '';
+      });
+    }
     stopPosts = subscribePosts(state.mode, posts => {
       if(state.user?.uid!==userId)return;
       feedHasLoaded=true;
@@ -601,6 +627,7 @@ async function handleAuthChange(user) {
     });
     stopFollowing = subscribeFollowingFeed(state.mode, userId, feed => {
       if (state.user?.uid !== userId) return;
+      const previousPosts = followingFeed?.posts;
       const previousAuthors = followingFeed?.authors;
       followingFeed = feed;
       followingFailed = false;
@@ -608,7 +635,9 @@ async function handleAuthChange(user) {
       if (currentRoute() === 'home' && state.activeFeedTab === 'following') renderHome();
       if (currentRoute() === 'profile') {
         const target = routeParts()[1];
-        if (target && previousAuthors?.has(target) !== feed.authors.has(target)) renderRoute();
+        if (target && (previousAuthors?.has(target) !== feed.authors.has(target) ||
+            feed.posts.some(p => postBelongsToUser(p,target) && !previousPosts?.includes(p)) ||
+            previousPosts?.some(p => postBelongsToUser(p,target) && !feed.posts.includes(p)))) renderRoute();
       }
       if (['saved', 'recent'].includes(currentRoute()) && previousAuthors && [...previousAuthors].some(id => !feed.authors.has(id))) {
         renderRoute();
@@ -960,7 +989,24 @@ async function renderPostLibrary(kind) {
       return `<article class="panel"><div class="post-body"><p>${escapeHTML(row.text)}</p>${date ? `<small>${escapeHTML(date)}</small>` : ''}${row.error ? `<p class="form-error">${escapeHTML(row.error)}</p>` : ''}
         <div class="social-thread-tools">${edit}<button type="button" class="social-secondary" data-library-post="${escapeHTML(row.postId)}" data-library-kind="${kind}">${uiMarkup(label)}</button></div></div></article>`;
     });
-    renderShell(heading + (rows.length ? `<div class="social-feed-list">${rows.join('')}</div>` : `<p>${uiMarkup("No posts here yet.")}</p>`), {right:false});
+    const calendar = scheduled && hasPro(state.profile) && rows.length ? `<div class="member-controls" data-schedule-calendar>
+      <label>Scheduled date <input type="date"></label><button type="button">All dates</button><span role="status"></span></div>` : '';
+    renderShell(heading + calendar + (rows.length ? `<div class="social-feed-list">${rows.join('')}</div>` : `<p>${uiMarkup("No posts here yet.")}</p>`), {right:false});
+    const filter = root.querySelector('[data-schedule-calendar]');
+    if (filter) {
+      const input = filter.querySelector('input');
+      const entries = filter.nextElementSibling.children;
+      const dates = posts.map(row => localDay(row.publishAtMillis));
+      input.onchange = () => {
+        let shown = 0;
+        Array.from(entries).forEach((el,i) => {
+          el.hidden = Boolean(input.value && dates[i] !== input.value);
+          if (!el.hidden) shown++;
+        });
+        filter.querySelector('[role=status]').textContent = shown ? `${shown} scheduled` : 'No posts on this date.';
+      };
+      filter.querySelector('button').onclick = () => { input.value = ''; input.onchange(); };
+    }
   } catch (error) {
     if (current()) renderShell(heading + `<p role="alert">${escapeHTML(humanError(error))}</p><button class="social-secondary" type="button" data-library-retry="${kind}">${uiMarkup("Retry")}</button>`, {right:false});
   }
@@ -1207,16 +1253,202 @@ function homeTopicsMarkup(followed, open) {
   </details>`;
 }
 
-async function renderHome(switchFeed = false) {
-  if (state.mode === 'firebase' && state.user && followedTopics === null) {
-    const viewer = state.user;
-    followedTopics = [];
-    void socialAction(viewer.uid, 'topicList').then(result => {
-      if (state.user !== viewer) return;
+let stopRestrictions = null;
+let blocksFailed = false;
+let blocked = new Set();
+let discoveryMode = '';
+let suggestedWriters = [];
+let topicRevision = 0;
+let topicsUnavailable = false;
+let topicsLoading = false;
+
+function loadInterests(viewer) {
+  const revision = ++topicRevision;
+  topicsLoading = true;
+  topicsUnavailable = false;
+  void socialAction(viewer.uid, 'topicList').then(result => {
+    if (state.user === viewer && revision === topicRevision)
       followedTopics = Array.isArray(result.topics) ? result.topics : [];
-      if (followedTopics.length && currentRoute() === 'home') void renderHome();
-    }).catch(() => {});
+  }).catch(() => {
+    if (revision === topicRevision) topicsUnavailable = true;
+  }).finally(() => {
+    if (state.user !== viewer || revision !== topicRevision) return;
+    topicsLoading = false;
+    if (currentRoute() === 'home') void renderHome();
+  });
+}
+
+function discoveryControls() {
+  return `<div class="member-controls discover-controls" role="group" aria-label="Discover posts">
+    <button type="button" data-discover="first" aria-pressed="${discoveryMode === 'first'}">Needs a reply</button>
+    <button type="button" data-discover="topics" aria-pressed="${discoveryMode === 'topics'}">My topics</button>
+    <button type="button" data-discover="people">Find your people</button>
+  </div>`;
+}
+
+function memberRow(person, detail = '', requests = false) {
+  const name = person.name || 'Tefsen member';
+  const handle = String(person.username || '').replace(/^@+/,'');
+  return `<div class="member-row">
+    <button type="button" data-view-member="${escapeHTML(person.profileId || person.uid)}">
+      ${avatar({fullName:name,photoUrl:person.photo},'sm')}
+      <span><b>${escapeHTML(name)}</b><small>${escapeHTML([handle && '@'+handle,detail].filter(Boolean).join(' · '))}</small></span>
+    </button>
+    ${requests ? `<div class="member-controls" data-requester="${escapeHTML(person.uid)}">
+      <button type="button" data-response="approve">Approve</button>
+      <button type="button" data-response="decline">Decline</button></div>` : ''}
+  </div>`;
+}
+
+async function showWriters(viewer) {
+  modalRoot.innerHTML = communityDialog('Find your people', '<div data-writers role="status">Finding writers…</div>');
+  const box = modalRoot.querySelector('[data-writers]');
+  if (!blocked || followingFailed) {
+    box.textContent = 'Your account preferences are unavailable. Refresh and try again.';
+    return;
   }
+  const candidates = suggestedWriters.filter(w => !followingFeed?.authors.has(w.uid)).slice(0,8);
+  const results = await Promise.allSettled(candidates.map(async ({uid, shared}) => {
+    const person = await getUserById(state.mode, uid, {fresh:true});
+    if (!person || person.isPrivate || !box.isConnected || state.user !== viewer) return;
+    const status = await getProfileFollowStatus(viewer.uid,person.uid);
+    if (status !== 'none' || blocked?.has(person.uid) || !blocked) return;
+    return memberRow({uid:person.uid,name:person.fullName,username:person.username,photo:person.photoUrl},
+      [...shared].filter(id => ownOption(topics,id)).map(id => uiText(topics[id])).join(', '));
+  }));
+  if (!box.isConnected || state.user !== viewer) return;
+  const rows = results.map(result => result.value).filter(Boolean).slice(0,5);
+  box.innerHTML = rows.length ? '<p>Explore profiles from recent conversations. Shared topics come first.</p>' + rows.join('')
+    : results.some(result => result.status === 'rejected') ? 'Couldn’t load suggestions. Try again later.'
+    : 'No new suggestions right now. Follow a topic to find more writers.';
+}
+
+function openMemberList(viewer, targetUid, kind) {
+  const requests = kind === 'requests';
+  modalRoot.innerHTML = communityDialog(requests ? 'Follow requests' : uiText(kind === 'followers' ? 'Followers' : 'Following'),
+    '<div data-people></div><p role="status"></p><button type="button" class="social-secondary" data-more-people>Show more</button>');
+  const list = modalRoot.querySelector('[data-people]');
+  const status = list.nextElementSibling;
+  const more = status.nextElementSibling;
+  let cursor;
+  async function nextPage() {
+    if (more.disabled || state.user !== viewer) return;
+    more.disabled = true;
+    status.textContent = 'Loading…';
+    try {
+      const result = requests ? await pendingRequests(viewer, cursor)
+        : await memberCall(viewer,'getAccountFollowList',{targetUid,kind,...(cursor ? {cursor} : {})});
+      if (!list.isConnected || state.user !== viewer) return;
+      if (result.private) {
+        list.replaceChildren();
+        status.textContent = 'This list is private.';
+        more.hidden = true;
+        return;
+      }
+      list.insertAdjacentHTML('beforeend',result.people.map(p => memberRow(p,'',requests)).join(''));
+      cursor = result.next;
+      more.hidden = !cursor;
+      more.textContent = 'Show more';
+      status.textContent = list.children.length || cursor ? '' : requests ? 'No pending requests.' : 'No one here yet.';
+    } catch {
+      status.textContent = 'Couldn’t load this list. Check your connection.';
+      more.textContent = 'Retry';
+    } finally { more.disabled = false; }
+  }
+  more.onclick = nextPage;
+  list.onclick = async event => {
+    const control = event.target.closest('[data-response]');
+    if (!requests || !control || state.user !== viewer) return;
+    const row = control.closest('.member-row');
+    const buttons = row.querySelectorAll('button');
+    buttons.forEach(b => b.disabled = true);
+    try {
+      const result = await memberCall(viewer,'respondToFollowRequest',{
+        requesterUid:control.parentElement.dataset.requester,approve:control.dataset.response === 'approve'
+      });
+      if (state.user !== viewer || !row.isConnected) return;
+      row.remove();
+      status.textContent = result.status === 'approved' ? 'Request approved.' :
+        result.status === 'declined' ? 'Request declined.' : 'Request already handled.';
+    } catch {
+      buttons.forEach(b => b.disabled = false);
+      status.textContent = 'Couldn’t update this request. Try again.';
+    }
+  };
+  void nextPage();
+}
+
+function listVisibility() {
+  const publicLists = state.profile?.followListsPublic ?? !(state.profile?.isPrivate || state.profile?.privacyTarget);
+  return `<button type="button" class="social-secondary" data-list-visibility aria-pressed="${publicLists}">${publicLists ? 'Make lists private' : 'Show lists to members'}</button>`;
+}
+
+function openAnalytics(days = 7) {
+  const rows = [...profileActivityPosts,...state.posts,...(followingFeed?.posts || [])].filter(post => ownsPost(post,state.user.uid));
+  const {current, previous, top, percent} = creatorReport(rows, days);
+  const metrics = {posts:'Posts', likes:'Likes', replies:'Replies', answered:'Posts with replies'};
+  modalRoot.innerHTML = communityDialog('Creator analytics', `<div data-pro-tools>
+    <div class="member-controls">${[7,30].map(n => `<button type="button" data-period="${n}" aria-pressed="${n === days}">${n} days</button>`).join('')}</div>
+    <p>Based on your posts loaded on this device. Compare the last ${days} days with the previous ${days}.</p>
+    ${current.posts ? `<strong>${percent}% of posts received a reply</strong><progress max="100" value="${percent}" aria-label="Posts with replies"></progress>` : '<p>No posts in this period.</p>'}
+    <table class="member-report"><thead><tr><th>Activity</th><th>Current</th><th>Previous</th></tr></thead><tbody>
+    ${Object.entries(metrics).map(([key,label]) => `<tr><th scope="row">${label}</th><td>${current[key]}</td><td>${previous[key]}</td></tr>`).join('')}</tbody></table>
+    ${top ? `<p>Most replies</p><button type="button" class="social-secondary" data-top-post="${escapeHTML(top.id)}">${escapeHTML((top.content || top.title || 'View post').slice(0,90))}</button>` : ''}
+  </div>`);
+}
+
+function mountTemplates(form, uid) {
+  const box = form.querySelector('[data-templates]');
+  if (!box) return;
+  const field = form.elements.content;
+  const status = box.querySelector('[role=status]');
+  const list = box.querySelector('[data-template-list]');
+  const read = () => templates(feedPreference(uid, 'templates', []));
+  let items = read();
+  function draw() {
+    list.innerHTML = items.map((text,i) => `<div class="member-row">
+      <button type="button" data-insert="${i}" title="Insert template">${escapeHTML(text)}</button>
+      <button type="button" class="social-secondary" data-remove="${i}">Remove</button>
+    </div>`).join('');
+  }
+  draw();
+  box.onclick = event => {
+    const control = event.target.closest('button');
+    if (!control || state.user?.uid !== uid || !hasPro(state.profile)) return;
+    const fresh = read();
+    if (JSON.stringify(fresh) !== JSON.stringify(items)) {
+      items = fresh;
+      draw();
+      status.textContent = 'Templates changed in another tab. Choose again.';
+      return;
+    }
+    if (control.hasAttribute('data-insert')) {
+      const value = appendTemplate(field.value, items[control.dataset.insert], field.maxLength);
+      if (value === null) { status.textContent = 'This template would exceed the post limit.'; return; }
+      field.value = value;
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+      box.open = false;
+      field.focus();
+      return;
+    }
+    const save = control.hasAttribute('data-save-template');
+    const text = field.value.trim();
+    if (save && (!text || text.length > 1000 || items.includes(text) || items.length >= 30)) {
+      status.textContent = !text ? 'Write some text first.' : text.length > 1000 ? 'Use up to 1,000 characters.' :
+        items.includes(text) ? 'Template already saved.' : 'Remove a template before saving another.';
+      return;
+    }
+    const next = save ? [text,...items] : items.filter((_,i) => i !== Number(control.dataset.remove));
+    if (!saveFeedPreference(uid,'templates',next)) { status.textContent = 'Browser storage unavailable.'; return; }
+    items = next;
+    draw();
+    status.textContent = save ? 'Template saved.' : 'Template removed.';
+  };
+}
+
+async function renderHome(switchFeed = false) {
+  if (state.mode === 'firebase' && state.user && followedTopics === null && !topicsLoading && !topicsUnavailable)
+    loadInterests(state.user);
   const following = state.activeFeedTab === 'following';
   if (following && state.user && state.mode === 'firebase' && privateFollowingLists === null) {
     const viewer = state.user;
@@ -1245,8 +1477,17 @@ async function renderHome(switchFeed = false) {
   const focusedTopic = topicsControl?.contains(document.activeElement)
     ? document.activeElement.dataset.homeTopic || 'summary' : null;
   const focusedFeedTab = document.activeElement?.matches('.social-feed-tabs [data-feed-tab]');
-  const posts = feed.filter(post => (!following || !members || members.has(post.firebaseUid || post.authorId)) && !hiddenPosts.has(post.id) && !mutedTopics.has(post.topic) && !mutedWords.some(word =>
+  const activeControl = document.activeElement?.dataset.discover;
+  let posts = feed.filter(post => (!blocked || !restricted(post,blocked)) && (!following || !members || members.has(post.firebaseUid || post.authorId)) && !hiddenPosts.has(post.id) && !mutedTopics.has(post.topic) && !mutedWords.some(word =>
     String(post.title || '').toLowerCase().includes(word) || String(post.content || '').toLowerCase().includes(word)));
+  const discovery = !following && state.mode === 'firebase';
+  if (discovery) {
+    const self = [state.user.uid,state.profile?.appUserId,state.profile?.localUserId].filter(Boolean);
+    const results = discover(posts,new Set([...self,...(blocked || [])]),new Set(visibleFollowedTopics));
+    suggestedWriters = results.writers;
+    if (discoveryMode === 'first') posts = blocked ? results.first : [];
+    if (discoveryMode === 'topics') posts = posts.filter(post => visibleFollowedTopics.includes(post.topic));
+  }
   let cards;
   if (following && followingFailed) {
     cards = `<section class="social-empty" role="status"><h2>Couldn’t load your Following feed</h2><p>Check your connection and reload the page.</p></section>`;
@@ -1254,6 +1495,16 @@ async function renderHome(switchFeed = false) {
     cards = posts.map(postCard).join('');
   } else if (!feedHasLoaded || (following && (!followingFeed || followingFeed.loading))) {
     cards = `<section class="social-empty" role="status"><h2>Loading posts…</h2></section>`;
+  } else if (discovery && discoveryMode) {
+    const first = discoveryMode === 'first';
+    const message = first ? blocksFailed ? 'Couldn’t load account preferences. Refresh to retry.' : !blocked ? 'Checking your account preferences…' : 'No posts waiting for a first reply'
+      : topicsLoading ? 'Loading your topics…' : topicsUnavailable ? 'Couldn’t load your topics'
+      : visibleFollowedTopics.length ? 'No recent posts in your topics' : 'Choose a topic to follow';
+    cards = `<section class="social-empty"><h2>${message}</h2>
+      ${!first && topicsUnavailable ? '<button type="button" class="social-secondary" data-retry-interests>Retry</button>' : ''}
+      ${!first && !topicsLoading ? `<div class="member-controls">${Object.keys(topics).filter(id => !mutedTopics.has(id)).map(id =>
+        `<a href="#/topic/${id}">${uiMarkup(topics[id])}</a>`).join('')}</div>` : ''}
+      <button type="button" class="social-secondary" data-discover="">Show all posts</button></section>`;
   } else if (following) {
     cards = `<section class="social-empty"><div>${icon('user',28)}</div><h2>${followingFeed.authors.size ? uiMarkup("No posts yet") : uiMarkup("Find your people")}</h2><p>Posts from people you follow appear here.</p><button class="social-secondary" type="button" data-feed-tab="recent">${uiMarkup("Explore everyone")}</button></section>`;
   } else {
@@ -1271,12 +1522,14 @@ async function renderHome(switchFeed = false) {
       ${homeTopicsMarkup(visibleFollowedTopics, topicsControl?.open)}
     </div>
     ${following && state.mode === 'firebase' ? `<div class="social-thread-tools">${privateFollowingLists?.length ? `<label>Show <select class="select" data-following-list-filter><option value="">${uiMarkup("All following")}</option>${privateFollowingLists.map(list => `<option value="${escapeHTML(list.id)}" ${list.id === selectedFollowingList ? 'selected' : ''}>${escapeHTML(list.name)}</option>`).join('')}</select></label>` : ''}<button type="button" class="social-secondary" data-following-lists>${uiMarkup("Manage lists")}</button></div>` : ''}
+    ${discovery ? discoveryControls() : ''}
     ${following && followingFeed?.partial ? `<p class="social-subtle" role="status">Some Following posts couldn’t load.</p>` : ''}
     <div class="social-feed-list" aria-live="polite">${cards}</div>
     </section>
     ${topicDirectory(visibleFollowedTopics)}
     </div>`;
   renderShell(content,{right:false});
+  if (activeControl) root.querySelector(`[data-discover="${activeControl}"]`)?.focus({preventScroll:true});
   if (focusedTopic) {
     const nextTopics = root.querySelector('.home-topics');
     const next = Array.from(nextTopics?.querySelectorAll('[data-home-topic]') || []).find(link => link.dataset.homeTopic === focusedTopic);
@@ -2144,7 +2397,13 @@ function profileActivityNav(path, own, publicReplies, showReplies, saved = false
 async function renderProfile(userId = '', activity = '') {
   const currentUserId = state.user.uid;
   const version = ++profileRenderVersion;
+  refreshProfilePosts = null;
+  profileActivityPosts = [];
   const own = !userId || userId === currentUserId;
+  if (!own && blocked?.has(userId)) {
+    renderShell('<section class="social-empty"><h2>Profile unavailable</h2></section>', {right:false});
+    return;
+  }
   let profile = state.profile;
   const stillHere = () => version === profileRenderVersion && state.user?.uid === currentUserId && currentRoute() === 'profile';
   const followRequest = !own && state.mode === 'firebase'
@@ -2166,16 +2425,36 @@ async function renderProfile(userId = '', activity = '') {
   const showReplies = publicReplies && activity === 'replies';
   const activityUid = profile?.uid || userId || currentUserId;
   const profilePath = `profile/${encodeURIComponent(activityUid)}`;
+  const viewer = state.user;
+  const targetUid = own ? currentUserId : activityUid;
+  const remote = state.mode === 'firebase';
+  let counts = {};
+  let loadedPosts = null;
+  let postsFailed = false;
+  const profileReads = remote && !showReplies
+    ? readProfilePosts(viewer, userId || profile?.localUserId || targetUid, own).catch(() => null) : null;
+  function listStats() {
+    return ['followers','following'].map(kind => {
+      const label = kind === 'followers' ? 'Followers' : 'Following';
+      const n = counts[kind] ?? profile?.[kind === 'followers' ? 'followerCount' : 'followingCount'];
+      const value = Number.isSafeInteger(n) && n >= 0 ? formatCount(n) : '–';
+      return `<div data-stat="${kind}"><dt>${remote ? `<button type="button" data-member-list="${kind}" data-target="${escapeHTML(targetUid)}">${uiMarkup(label)}</button>` : uiMarkup(label)}</dt><dd>${value}</dd></div>`;
+    }).join('');
+  }
   function paint(loading) {
     const followLabel = { none: 'Follow', following: 'Unfollow', requested: 'Cancel follow request' }[followStatus];
     const followPending = followRequests.has(`${currentUserId}:${userId}`);
-    const posts = state.posts.filter(p => !featured.some(post => post.id === p.id) && postBelongsToUser(p, profile?.uid || '') && isPublicProfileActivity(p));
+    const belongs = p => own ? ownsPost(p,currentUserId) : postBelongsToUser(p,targetUid) || postBelongsToUser(p,userId);
+    const publicRows = state.posts.filter(p => belongs(p) && isPublicProfileActivity(p));
+    const privateRows = followingFeed?.authors.has(targetUid) ? followingFeed.posts.filter(belongs) : [];
+    const posts = recentUnique([...(loadedPosts || []),...publicRows,...privateRows])
+      .filter(p => !featured.some(post => post.id === p.id));
+    if (!showReplies) profileActivityPosts = [...featured,...posts];
     const displayName=profile?.fullName || profile?.displayName || 'Tefsen User';
     const handle=profile?.username ? '@'+String(profile.username).replace(/^@/,'') : '';
     const accountDate = timestampToDate(profile?.accountCreatedAtMillis || profile?.createdAt);
     const joined = accountDate ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(accountDate) : '';
     const bio = String(profile?.bio || '').trim();
-    const stats = [['Posts', posts.length + featured.length], ['Followers', profile?.followerCount], ['Following', profile?.followingCount]];
     const content = `${demoBanner()}<section class="social-profile">
       <div class="social-section-heading"><h1>${own?uiMarkup("Your profile"):uiMarkup("Profile")}</h1>${own?`<button class="social-icon-button" type="button" data-route="settings" aria-label="${uiMarkup("Settings")}">${icon('settings',22)}</button>`:''}</div>
       <div class="signal-panel social-profile-overview">
@@ -2191,26 +2470,38 @@ async function renderProfile(userId = '', activity = '') {
             ${profile?.isPrivate === true ? `<span>${icon('lock', 13)} ${uiMarkup("Private")}</span>` : ''}
             ${followLabel ? `<button class="social-secondary" type="button" data-profile-follow="${escapeHTML(userId)}" data-follow-action="${followStatus === 'none'}" ${followPending ? 'disabled' : ''}>${followPending ? 'Please wait…' : followLabel}</button>` : ''}
             ${followStatus === 'following' ? `<button type="button" class="social-secondary" data-following-lists="${escapeHTML(userId)}">Manage lists</button>` : ''}
-            ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} ${uiMarkup("Edit profile")}</button>`
+            ${own ? `<button class="social-secondary" type="button" data-edit-profile>${icon('edit',16)} ${uiMarkup("Edit profile")}</button>
+                ${hasPro(profile) ? '<button type="button" class="social-secondary" data-period="7">Creator analytics</button>' : ''}`
               : `<button class="social-secondary" type="button" data-profile-activity-jump>View ${showReplies ? "replies" : "posts"}</button>`}
           </div>
         </div>
         ${bio ? `<div class="social-profile-details">
           <p class="social-bio">${escapeHTML(bio)}</p>
         </div>` : ''}
-        <dl class="social-profile-stats">${stats.filter(([, value]) => Number.isSafeInteger(value) && value >= 0)
-          .map(([label, value]) => `<div><dt>${uiMarkup(label)}</dt><dd>${formatCount(value)}</dd></div>`).join('')}</dl>
+        <dl class="social-profile-stats">
+          ${showReplies ? '' : `<div><dt>${uiMarkup('Posts')}</dt><dd>${loading && !posts.length ? '…' : formatCount(posts.length + featured.length)}</dd></div>`}
+          ${listStats()}
+        </dl>
       </div>
       ${profileActivityNav(profilePath, own, publicReplies, showReplies)}
       <div class="social-feed-list" id="profile-public-activity" aria-busy="${loading}">
+        ${postsFailed ? '<p role="status">Some posts couldn’t load. <button type="button" class="social-secondary" data-reload-member>Retry</button></p>' : ''}
         ${loading && showReplies ? `<p role="status">${uiMarkup("Loading replies…")}</p>` : showReplies ? (replyRows === null ? `<p>Couldn’t load public replies.</p><button type="button" class="social-secondary" data-retry-profile-replies>${uiMarkup("Retry")}</button>` : replyRows.map(row => communityLinkCard(row, `Reply to ${row.authorName}`)).join('') || `<p>${uiMarkup("No public replies yet.")}</p>`) :
           `${featured.length ? `<section aria-label="${uiMarkup("Pinned post")}"><p class="social-subtle">${uiMarkup("Pinned post")}</p>${featured.map(postCard).join('')}</section>` : ''}
-          ${posts.length ? posts.map(postCard).join('') : loading ? `<p role="status">${uiMarkup("Loading posts…")}</p>` : featured.length ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?`<button class="social-secondary" type="button" data-action="compose">Create your first post</button>`:''}</section>`}`}
+          ${posts.length ? posts.map(postCard).join('') : loading ? `<p role="status">${uiMarkup("Loading posts…")}</p>` : featured.length || postsFailed ? '' : `<section class="social-empty"><h2>No posts yet.</h2>${own?`<button class="social-secondary" type="button" data-action="compose">Create your first post</button>`:''}</section>`}`}
       </div>
     </section>`;
     renderShell(content,{right:false});
   }
   paint(true);
+  if (remote) void memberCall(viewer,'getAccountFollowCounts',{targetUid}).then(data => {
+    if (!stillHere() || state.user !== viewer) return;
+    counts = data;
+    for (const key of ['followers','following']) {
+      const field = root.querySelector(`[data-stat="${key}"] dd`);
+      if (field && Number.isSafeInteger(data[key])) field.textContent = formatCount(data[key]);
+    }
+  }).catch(() => {}); // The list stays available independently of the count.
   if (showReplies) {
     replyRows = (await socialAction(currentUserId, 'profileReplies', { targetUid: activityUid }).catch(() => null))?.replies ?? null;
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
@@ -2223,8 +2514,25 @@ async function renderProfile(userId = '', activity = '') {
       .filter(post => post && !post.hidden && post.status === 'published' && postBelongsToUser(post, profile.uid));
     if (version !== profileRenderVersion || state.user?.uid !== currentUserId || currentRoute() !== 'profile') return;
   }
+  if (profileReads) {
+    loadedPosts = await profileReads;
+    postsFailed = loadedPosts === null;
+  }
   followStatus = await followRequest;
-  if (stillHere()) paint(false);
+  if (!stillHere()) return;
+  paint(false);
+  if (!showReplies) {
+    let known = new Set(state.posts.map(p => p.id));
+    refreshProfilePosts = () => {
+      if (!stillHere()) return;
+      const next = new Set(state.posts.map(p => p.id));
+      const keep = p => !known.has(p.id) || next.has(p.id);
+      featured = featured.filter(keep);
+      loadedPosts = loadedPosts?.filter(keep);
+      known = next;
+      paint(false);
+    };
+  }
 }
 
 function followedConversationsMarkup(groups) {
@@ -2271,6 +2579,11 @@ function scheduleMembershipExpiry(){
   membershipExpiryTimer=setTimeout(()=>{
     if(state.user!==viewer)return;
     if(membership(state.profile).active){scheduleMembershipExpiry();return;}
+    modalRoot.querySelector('[data-templates]')?.remove();
+    if (modalRoot.querySelector('[data-pro-tools]')) modalRoot.innerHTML = '';
+    root.querySelector('[data-period]')?.remove();
+    root.querySelector('[data-schedule-calendar] button')?.click();
+    root.querySelector('[data-schedule-calendar]')?.remove();
     // Keep unsaved forms and the current selection when a subscription ends.
     const field=modalRoot.querySelector('[data-compose-form] textarea[name="content"]');
     if(field){
@@ -2315,7 +2628,7 @@ async function renderSubscription() {
       <div class="social-plan-metrics">${summary}</div>${next}
       <div class="plan-benefits">
         <section><h3>Tefsen Plus</h3><p>Write up to 1,000 characters per post, publish 40 posts per 24 hours and display the Eclipse membership badge.</p></section>
-      <section><h3>Tefsen Pro</h3><p>Get Plus benefits and feature up to three posts. Use analytics, templates, the scheduling calendar and exclusive designs on Android.</p></section>
+      <section><h3>Tefsen Pro</h3><p>Get Plus benefits and feature up to three posts. Explore creator analytics, reusable templates and a scheduling calendar. Exclusive designs are available on Android.</p></section>
       </div>
       <p>The checkmark is reserved for accounts reviewed by Tefsen.</p>
       <div class="plan-controls"><a class="social-plan-action" href="${plan.subscribed?GOOGLE_PLAY_SUBSCRIPTIONS_URL:GOOGLE_PLAY_APP_URL}" target="_blank" rel="noopener noreferrer">${plan.subscribed?"Manage on Google Play":"View Tefsen on Google Play"}</a>
@@ -2496,6 +2809,11 @@ function renderSettings() {
 
   const privacy = `
     <section class="settings25-panel" data-settings-panel="privacy">
+      ${state.mode === 'firebase' ? `<article class="settings25-card">
+        <h2>Followers and following</h2>
+        <p>Private lists are visible only to you. Counts stay visible to members.</p>
+        <div class="member-controls">${listVisibility()}<button type="button" data-member-list="requests">Follow requests</button></div>
+      </article>` : ''}
       <article class="settings25-card">
         <div class="settings25-card-head"><div><h2>Who can see your information</h2><p>Review what you share when you post.</p></div></div>
         <div class="settings25-privacy-grid">
@@ -2838,7 +3156,11 @@ function renderRoute() {
   document.documentElement.classList.remove('profile-menu-open');
   document.querySelectorAll('.profile-menu-backdrop, .profile-dropdown').forEach(el => el.remove());
   if (route !== 'post') leavePostDetail();
-  if (route !== 'profile') profileRenderVersion++;
+  if (route !== 'profile') {
+    profileRenderVersion++;
+    profileActivityPosts = [];
+    refreshProfilePosts = null;
+  }
   switch (route || 'home') {
     case 'home': renderHome(); break;
     case 'topic': void renderTopic(param); break;
@@ -2975,6 +3297,10 @@ function openComposer(loadedCopy = null) {
                 <input type="hidden" name="quotedPostId" value="${escapeHTML(options.quotedPostId)}">
               </div>
             </details>
+            ${hasPro(state.profile) ? `<details class="social-options" data-templates>
+              <summary>Templates</summary><p>Save up to 30 text templates for this account on this browser.</p>
+              <button class="social-secondary" type="button" data-save-template>Save current text</button>
+              <span role="status"></span><div data-template-list></div></details>` : ''}
             <details class="social-options social-compose-library" data-draft-library>
               <summary data-draft-summary>${uiMarkup("Drafts")}</summary>
               <div class="social-compose-library-panel">
@@ -3005,6 +3331,7 @@ function openComposer(loadedCopy = null) {
     </form>
   </section></div>`;
   updateComposerDraftList(modalRoot.querySelector('[data-compose-form]'), uid);
+  mountTemplates(modalRoot.querySelector('[data-compose-form]'), uid);
 }
 function openReportModal(postId) {
   const options=REPORT_REASONS.map(reason=>`<option value="${escapeHTML(reason)}">${escapeHTML(reason)}</option>`).join('');
@@ -3120,6 +3447,38 @@ function openDemoInfo() {
 }
 
 async function handleClick(event) {
+  const action = event.target.closest('[data-discover],[data-retry-interests],[data-view-member],[data-member-list],[data-list-visibility],[data-period],[data-top-post]');
+  if (action && state.user) {
+    const viewer = state.user;
+    const d = action.dataset;
+    if ('discover' in d) {
+      if (d.discover === 'people') return showWriters(viewer);
+      discoveryMode = d.discover === discoveryMode ? '' : d.discover;
+      return renderHome();
+    }
+    if ('retryInterests' in d) { loadInterests(viewer); return renderHome(); }
+    if (d.memberList) return openMemberList(viewer,d.target || viewer.uid,d.memberList);
+    if (d.viewMember || d.topPost) {
+      modalRoot.innerHTML = '';
+      go(d.viewMember ? 'profile/'+encodeURIComponent(d.viewMember) : 'post/'+encodeURIComponent(d.topPost));
+      return;
+    }
+    if (d.period && hasPro(state.profile)) return openAnalytics(Number(d.period));
+    if ('listVisibility' in d) {
+      action.disabled = true;
+      try {
+        const {visible} = await memberCall(viewer,'setFollowListsVisibility',{visible:action.getAttribute('aria-pressed') !== 'true'});
+        if (state.user !== viewer) return;
+        state.profile = {...state.profile,followListsPublic:visible};
+        const current = root.querySelector('[data-list-visibility]');
+        if (current) current.outerHTML = listVisibility();
+        toast(visible ? 'Members can see your lists.' : 'Only you can see your lists.', 'success');
+      } catch (error) {
+        if (state.user === viewer) toast(humanError(error),'error');
+      } finally { action.disabled = false; }
+    }
+    return;
+  }
   const savedNotes = event.target.closest('[data-saved-with-notes], [data-clear-saved-notes]');
   if (savedNotes && currentRoute() === 'saved') {
     savedWithNotes = savedNotes.hasAttribute('data-saved-with-notes') && !savedWithNotes;
@@ -3207,6 +3566,9 @@ async function handleClick(event) {
       const result = await socialAction(state.user.uid, 'topicFollow', { topic: visit.id, enabled: !visit.following });
       visit.following = result.following;
       if (state.user === visit.viewer) {
+        topicRevision++;
+        topicsLoading = false;
+        if (!followedTopics) loadInterests(visit.viewer);
         const ids = new Set(followedTopics || []);
         if (result.following) ids.add(visit.id); else ids.delete(visit.id);
         followedTopics = [...ids];
@@ -3810,7 +4172,10 @@ function syncLikeButtons(postId, active, count, pending = false) {
 async function handleLike(postId) {
   if (!postId || likeRequests.has(postId)) return;
 
-  const post = state.posts.find(item => item.id === postId) || followingFeed?.posts.find(item => item.id === postId);
+  const viewer = state.user;
+  if (!viewer) return;
+  const post = state.posts.find(item => item.id === postId) || followingFeed?.posts.find(item => item.id === postId)
+    || profileActivityPosts.find(item => item.id === postId) || savedLibrarySource.find(item => item.id === postId);
   const wasLiked = reactionState.liked.has(postId);
   const optimisticLiked = !wasLiked;
   const previousCount = Math.max(0, Number(post?.likeCount || 0));
@@ -3825,7 +4190,8 @@ async function handleLike(postId) {
   syncLikeButtons(postId, optimisticLiked, optimisticCount, true);
 
   try {
-    const serverLiked = await toggleLike(state.mode, state.user.uid, postId);
+    const serverLiked = await toggleLike(state.mode, viewer.uid, postId);
+    if (viewer !== state.user) return;
     const finalCount = Math.max(0, optimisticCount + (serverLiked === optimisticLiked ? 0 : (serverLiked ? 1 : -1)));
     serverLiked ? reactionState.liked.add(postId) : reactionState.liked.delete(postId);
     if (post) post.likeCount = finalCount;
@@ -3834,6 +4200,7 @@ async function handleLike(postId) {
     // The Liked tab needs an immediate list refresh when an item is removed.
     if (state.activeFeedTab === 'liked') renderRoute();
   } catch (error) {
+    if (viewer !== state.user) return;
     // Roll back the optimistic change if Firebase rejects the write.
     wasLiked ? reactionState.liked.add(postId) : reactionState.liked.delete(postId);
     if (post) post.likeCount = previousCount;
