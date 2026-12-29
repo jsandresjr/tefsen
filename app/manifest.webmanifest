@@ -9,7 +9,7 @@
   "theme_color": "#141715",
   "icons": [
     {
-      "src": "assets/tefsen-launcher.png",
+      "src": "assets/tefsen-launcher.png?v=108",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
