@@ -16,10 +16,9 @@ test('visible navigation no longer presents a student leaderboard', () => {
   assert.doesNotMatch(premiumCss, /data-route="leaderboard"/);
 });
 
-test('old leaderboard route is preserved only as an integrity compatibility page', () => {
-  assert.match(app, /function renderLeaderboardRetired/);
-  assert.match(app, /case 'leaderboard': renderLeaderboardRetired\(\)/);
-  assert.match(app, /does not rank students with unverified points/);
+test('retired leaderboard redirects home without displaying rankings', () => {
+  assert.match(app, /case 'leaderboard': go\('home'\); break;/);
+  assert.doesNotMatch(app, /function renderLeaderboard/);
   assert.doesNotMatch(app, /state\.leaderboard/);
 });
 

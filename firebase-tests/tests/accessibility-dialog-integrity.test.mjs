@@ -76,7 +76,7 @@ test('active navigation and global search shortcut expose assistive semantics',(
   assert.match(app,/aria-current="page"/);
   assert.match(app,/aria-keyshortcuts="Control\+K Meta\+K"/);
   assert.match(app,/Ctrl\/⌘ K/);
-  assert.match(app,/aria-label="Account and saved navigation"/);
+  assert.match(app,/aria-label="\$\{uiMarkup\("Main navigation"\)\}"/);
 });
 
 test('PWA shell remains versioned after later completion steps',()=>{
