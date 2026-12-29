@@ -13,6 +13,7 @@ export function membership(profile, now = Date.now()) {
 }
 
 export function postingPolicy(profile, {admin = false, now = Date.now()} = {}) {
+  admin = admin === true;
   const plan = membership(profile, now);
   const subscribed = plan.active;
   const limits = postLimits({subscribed,admin});
