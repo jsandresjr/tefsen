@@ -1,6 +1,6 @@
 import { auth, db, firebaseApp } from './firebase-client.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-functions.js';
-import { collection, getDocsFromServer, onSnapshot, query, limit, startAfter } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
+import { collection, doc, where, orderBy, getDocsFromServer, onSnapshot, query, limit, startAfter } from 'https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js';
 
 function assertViewer(viewer) {
   if (!viewer?.uid || viewer !== auth.currentUser) throw new Error('Sign in again to continue.');
@@ -35,4 +35,19 @@ export function watchRestrictions(viewer, update) {
       if (groups.size === 2) update(new Set([...groups.values()].flat()));
     }, () => { if (viewer === auth.currentUser) update(null); }));
   return () => stops.forEach(stop => stop());
+}
+
+// Never paint a private match before the server allows this session.
+export function liveMembers(viewer, kind, id, onValue, onError, size = 30) {
+  assertViewer(viewer);
+  const games = collection(db,'chess_matches');
+  const source = kind === 'game' ? doc(games,id)
+    : query(games,where('playerIds','array-contains',viewer.uid), orderBy('updatedAt','desc'), limit(size));
+  let active = true;
+  const decode = item => ({...item.data(),id:item.id});
+  const stop = onSnapshot(source,{includeMetadataChanges:true}, snap => {
+    if (!active || auth.currentUser !== viewer || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+    onValue(snap.docs ? snap.docs.map(decode) : snap.exists() ? decode(snap) : null);
+  }, error => { if (active && auth.currentUser === viewer) onError(error); });
+  return () => { active=false; stop(); };
 }
