@@ -5,8 +5,8 @@
   "start_url": "./#/home",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#141715",
-  "theme_color": "#141715",
+  "background_color": "#121114",
+  "theme_color": "#121114",
   "icons": [
     {
       "src": "assets/tefsen-launcher.png?v=108",
