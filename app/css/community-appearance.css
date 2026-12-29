@@ -412,44 +412,15 @@ html.tefsen-v2 .profile-dropdown {
 html.tefsen-v2 #modal-root .modal { border-radius: var(--tefsen-shape); }
 html.tefsen-v2 #modal-root .modal-head :is(h2, h3, .close-btn) { color: var(--tefsen-text) !important; }
 html.tefsen-v2 #modal-root .modal .btn-primary {
-  color: var(--tefsen-on-accent) !important;
-  background: var(--tefsen-accent) !important;
-  border-color: var(--tefsen-accent) !important;
+  color: var(--tefsen-action-ink) !important;
+  background: var(--eclipse-fill) !important;
+  border-color: transparent !important;
 }
 html.tefsen-v2 #modal-root .modal :is(.input, .textarea, .select) {
   color: var(--tefsen-text) !important;
   background: var(--tefsen-bg) !important;
   border-color: var(--tefsen-border) !important;
 }
-html.tefsen-v2[data-appearance="light"] :is(.settings25-hero, .settings25-nav, .settings25-card) {
-  background: var(--tefsen-surface) !important;
-  border-color: var(--tefsen-border) !important;
-  box-shadow: none !important;
-}
-html.tefsen-v2[data-appearance="light"] :is(.settings25-fact, .settings25-theme-choice) {
-  background: var(--tefsen-raised) !important;
-  border-color: var(--tefsen-border) !important;
-}
-html.tefsen-v2[data-appearance="light"] :is(.settings25-fact small, .settings25-theme-choice small, .settings25-nav button) {
-  color: var(--tefsen-muted) !important;
-}
-html.tefsen-v2[data-appearance="light"] .settings25-nav button.active {
-  color: var(--tefsen-on-container) !important;
-  background: var(--tefsen-container) !important;
-}
-html.tefsen-v2 .settings25-theme-choice.active,
-html.tefsen-v2[data-appearance="light"] .settings25-theme-choice.active {
-  color: var(--tefsen-on-container) !important;
-  background: var(--tefsen-container) !important;
-  border-color: var(--tefsen-accent) !important;
-}
-html.tefsen-v2 .settings25-toggle.active,
-html.tefsen-v2[data-appearance="light"] .settings25-toggle.active {
-  background: var(--tefsen-container) !important;
-  border-color: var(--tefsen-accent) !important;
-}
-.settings25-theme-choice .appearance-swatch { width: 38px; height: 38px; }
-
 html.tefsen-v2 .appearance-dialog,
 html.tefsen-v2 .appearance-dialog .modal-head {
   background: var(--tefsen-surface) !important;
@@ -1212,8 +1183,8 @@ html.tefsen-v2 .tefsen-text-social .mobile-bottom .social-dock-post {
   background: var(--eclipse-fill) !important; color: var(--tefsen-action-ink) !important;
 }
 html.tefsen-v2 .tefsen-text-social .mobile-bottom .social-dock-post span { font-size: .875rem; font-weight: 720; }
-html.tefsen-v2 .tefsen-text-social .home-stream .social-feed-list { gap: 14px; margin-top: 16px; }
-html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card {
+html.tefsen-v2 .tefsen-text-social .social-feed-list { gap: 14px; margin-top: 16px; }
+html.tefsen-v2 .tefsen-text-social .social-feed-list .social-post-card {
   border: 1px solid var(--social-border) !important;
   background: var(--social-surface) !important;
   padding: 18px 20px 10px !important;
@@ -1223,21 +1194,21 @@ html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card {
 .home-stream, .home-layout { min-width: 0; }
 .home-feed-indicator { height: 3px; background: var(--eclipse-fill); }
 .home-toolbar { border-bottom: 1px solid var(--social-border); }
-html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card :is(.post-body,.post-actions) { margin-inline-start: 50px; }
-html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card .post-body { margin-block: 10px 6px; }
+html.tefsen-v2 .tefsen-text-social .social-feed-list .social-post-card :is(.post-body,.post-actions) { margin-inline-start: 50px; }
+html.tefsen-v2 .tefsen-text-social .social-feed-list .social-post-card .post-body { margin-block: 10px 6px; }
 html.tefsen-v2 .tefsen-text-social .home-stream .social-avatar-button .avatar { width: 40px; height: 40px; }
-html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card .post-actions { display: flex !important; gap: 10px; align-items:center; }
-.home-stream .post-actions [data-save] { margin-inline-start: auto; }
+html.tefsen-v2 .tefsen-text-social .social-feed-list .social-post-card .post-actions { display: flex !important; gap: 10px; align-items:center; }
+.social-feed-list .post-actions [data-save] { margin-inline-start: auto; }
 .first-reply { display: none; }
 .home-stream .first-reply { display: inline; font-size: .8rem; font-weight: 550; color: var(--social-accent); }
 .home-stream .action-count:has(+ .first-reply) { display: none; }
-html.tefsen-v2.pref-compact .tefsen-text-social .home-stream .social-post-card { padding: 10px 14px 4px !important; }
-html.tefsen-v2.pref-compact .tefsen-text-social .home-stream .social-feed-list { gap: 7px; }
+html.tefsen-v2.pref-compact .tefsen-text-social .social-feed-list .social-post-card { padding: 10px 14px 4px !important; }
+html.tefsen-v2.pref-compact .tefsen-text-social .social-feed-list { gap: 7px; }
 @media (max-width: 580px) {
-  html.tefsen-v2 .tefsen-text-social .content-wrap:has(.home-layout) { padding-inline: 12px !important; }
-  html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card { padding: 14px 14px 5px !important; border-radius: 16px !important; }
-  html.tefsen-v2 .tefsen-text-social .home-stream .social-post-card :is(.post-body,.post-actions) { margin-inline-start: 0; }
-  html.tefsen-v2 .tefsen-text-social .home-stream .social-feed-list { gap: 10px; margin-top: 10px; }
+  html.tefsen-v2 .tefsen-text-social .content-wrap { padding-inline: 12px !important; }
+  html.tefsen-v2 .tefsen-text-social .social-feed-list .social-post-card { padding: 14px 14px 5px !important; border-radius: 16px !important; }
+  html.tefsen-v2 .tefsen-text-social .social-feed-list .social-post-card :is(.post-body,.post-actions) { margin-inline-start: 0; }
+  html.tefsen-v2 .tefsen-text-social .social-feed-list { gap: 10px; margin-top: 10px; }
   .home-toolbar .social-feed-tabs { flex-basis: 58%; }
   .home-toolbar .home-topics summary { font-size: .825rem; }
   html.tefsen-v2 .tefsen-text-social .social-feed-tabs button { font-size: .9rem; }
@@ -1319,3 +1290,139 @@ html.tefsen-v2[data-appearance="dark"] { color-scheme: only dark !important; }
 @media (max-width: 370px) {
   .public-topbar .public-brand::after { display: none; }
 }
+
+/* Inner pages share the same text measure and interactive surfaces as Home. */
+html.tefsen-v2 .tefsen-text-social .social-section-heading {
+  padding: 18px 0; gap: 12px; border: 0; flex-wrap: wrap;
+}
+html.tefsen-v2 .tefsen-text-social .social-section-heading h1 {
+  font-size: clamp(1.38rem, 3.5vw, 1.78rem); line-height: 1.18; overflow-wrap: anywhere;
+}
+html.tefsen-v2 .tefsen-text-social .social-section-heading .social-icon-button {
+  border: 1px solid var(--social-border); border-radius: 50%; background: var(--social-surface);
+}
+html.tefsen-v2 .tefsen-text-social .social-feed-list { grid-template-columns: minmax(0,1fr); }
+html.tefsen-v2 .tefsen-text-social :is(.social-empty,.social-search-form,.social-inbox-summary,.social-folder-controls),
+html.tefsen-v2:root :is(.social-feed-list .panel,[data-writing-drafts] .panel,.admin-shell .panel,.moderation27-hero,.moderation27-note,.admin-row,.social-notification-list .notification21-item) {
+  background: var(--tefsen-surface) !important; color: var(--tefsen-text) !important;
+  border: 1px solid var(--tefsen-border) !important; border-radius: 18px !important; box-shadow: none !important;
+  padding: 16px; overflow-wrap: anywhere;
+}
+html.tefsen-v2 .tefsen-text-social .social-empty { min-height: 145px; padding: 32px 16px; }
+html.tefsen-v2 .tefsen-text-social .social-empty h2 { font-size: 1.15rem; letter-spacing: -.02em; }
+.tefsen-text-social .social-feed-list > section:has(.social-post-card) { display: grid; gap: 12px; }
+.tefsen-text-social .social-feed-list > section > .social-subtle { margin: 0 2px; color: var(--tefsen-accent); font-weight: 650; }
+html.tefsen-v2 .tefsen-text-social .social-search-form { margin: 0 0 12px; padding: 10px; }
+html.tefsen-v2 .tefsen-text-social .social-search-form input.input { border: 0 !important; box-shadow: none !important; }
+html.tefsen-v2 .tefsen-text-social :is(.social-search-tabs button.active,.social-secondary[aria-pressed="true"],.social-notification-list .notification21-item.unread) {
+  color: var(--tefsen-on-container) !important; background: var(--tefsen-container) !important; border-color: var(--tefsen-accent) !important;
+}
+html.tefsen-v2 .tefsen-text-social .social-notification-list { display: grid; gap: 9px; }
+html.tefsen-v2 .tefsen-text-social .social-inbox-summary { margin: 0 0 12px; flex-wrap: wrap; }
+html.tefsen-v2 .tefsen-text-social .social-folder-controls { margin-block: 12px; }
+html.tefsen-v2 .topic-posts .post-body > a, html.tefsen-v2 .public-feed-main > a {
+  color: var(--tefsen-accent); font-weight: 600; font-size: .9rem; text-underline-offset: .23em;
+}
+html.tefsen-v2 .tefsen-text-social [data-writing-drafts] { display: grid; gap: 12px; margin-top: 16px; }
+[data-writing-drafts] h2 { font-size: 1.06rem; margin: 12px 0 0; }
+html.tefsen-v2 .tefsen-text-social :is(.writing-tabs, .social-profile-tabs) {
+  display: grid; grid-template-columns: none; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column;
+  gap: 0; border-bottom: 1px solid var(--social-border); margin: 0 0 16px;
+}
+html.tefsen-v2 .tefsen-text-social :is(.writing-tabs,.social-profile-tabs) a {
+  display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 10px 10px 0 0;
+  border: 0; padding: 8px 4px; color: var(--social-muted); background: transparent; position: relative;
+  font-size: .94rem; font-weight: 570; overflow-wrap: anywhere; text-align: center; text-decoration: none;
+}
+html.tefsen-v2 .tefsen-text-social :is(.writing-tabs,.social-profile-tabs) a[aria-current] { color: var(--social-text); font-weight: 700; }
+html.tefsen-v2 .tefsen-text-social :is(.writing-tabs,.social-profile-tabs) a[aria-current]::after {
+  content:""; position:absolute; inset:auto 2px -1px; width:auto; transform:none; translate:none; height:3px; border-radius:3px; background:var(--eclipse-fill);
+}
+html.tefsen-v2 .tefsen-text-social :is(.writing-tabs,.social-profile-tabs) a:hover { background:var(--social-surface); }
+html.tefsen-v2:root :is(.btn-primary,.social-plan-action,.social-search-form button[type="submit"],.public-sign-in,.social-profile-actions [data-follow-action="true"],.social-profile-actions [data-edit-profile]) {
+  background: var(--eclipse-fill) !important; color: var(--tefsen-action-ink) !important; font-weight: 700;
+  border: 0 !important; border-radius: 24px !important; box-shadow: none !important; padding-inline: 18px; min-height: 44px;
+}
+html.tefsen-v2:root :is(.btn-secondary,.btn-ghost,.close-btn,.profile-dropdown,.modal,.modal-head,.modal-foot,.profile13-public-fields,.profile13-photo-editor) {
+  color: var(--tefsen-text) !important; border-color: var(--tefsen-border) !important;
+  background: var(--tefsen-surface) !important; box-shadow: none !important;
+}
+html.tefsen-v2:root :is(.btn-secondary,.btn-ghost) { min-height: 42px; border-radius: 22px !important; }
+html.tefsen-v2:root :is(.btn-secondary,.btn-ghost,.profile-dropdown button:not(.dropdown-danger)):hover { background:var(--tefsen-raised) !important; }
+html.tefsen-v2:root :is(.modal,.settings25-card,.social-folder-controls,.social-feature-panel,.admin-shell) :is(.input,.textarea,.select) {
+  color:var(--tefsen-text) !important; background:var(--tefsen-bg) !important; border:1px solid var(--tefsen-border) !important;
+  box-shadow:none !important; border-radius:13px !important; accent-color:var(--tefsen-accent);
+}
+html.tefsen-v2:root :is(.modal,.settings25-card,.admin-shell) :is(h2,h3,label,.field > label,.settings25-fact strong,.settings25-row-copy b,.v4-photo-editor-copy b) { color:var(--tefsen-text) !important; }
+html.tefsen-v2:root :is(.profile13-editor-form,.settings25-card,.admin-shell) :is(p,small,.field small) { color:var(--tefsen-muted) !important; }
+html.tefsen-v2:root :is(.profile13-editor-note,.settings25-status.good,.admin-shell .community-banner) { color:var(--tefsen-on-container) !important; background:var(--tefsen-container) !important; border-color:var(--tefsen-border) !important; }
+html.tefsen-v2:root :is(.btn-danger,.profile13-editor-modal .v4-remove-photo) { background:var(--tefsen-error-surface) !important; color:var(--tefsen-error) !important; border-color: var(--tefsen-error) !important; }
+html.tefsen-v2 :is(.modal,.settings25-page,.tefsen-text-social) :focus-visible { outline:2px solid var(--tefsen-accent) !important; outline-offset:2px; }
+@media (min-width:1060px) {
+  html.tefsen-v2 .tefsen-text-social .main-area .content-wrap:not(:has(.home-layout)) {
+    width:min(100%,760px) !important; margin-inline:0 auto !important; padding: 12px 0 54px !important;
+  }
+  html.tefsen-v2 .tefsen-text-social .main-area .content-wrap.wide { width:min(100%,880px) !important; }
+}
+
+/* Profile and membership use the same horizon as the Topics panel. */
+.profile-cover, .plan-cover { position:relative; isolation:isolate; overflow:hidden; height:clamp(104px,22vw,186px); }
+html.tefsen-v2 .signal-panel :is(.profile-cover,.plan-cover) .signal-art { opacity:1; mask-image:none; inset:0; }
+:is(.profile-cover,.plan-cover) .signal-art svg { height:100%; width:100%; }
+html.tefsen-v2 .tefsen-text-social .social-profile-identity {
+  display:flex; justify-content:space-between; align-items:start; flex-wrap:wrap; padding:0 22px; border:0; gap:8px;
+}
+html.tefsen-v2 .tefsen-text-social .social-profile-top { display:flex; gap:0; flex:1 1 180px; min-width:0; flex-direction:column; align-items:flex-start; }
+html.tefsen-v2 .tefsen-text-social .social-profile-avatar {
+  width:90px; height:90px; background:var(--social-surface); border:4px solid var(--social-surface); margin:-45px 0 9px;
+}
+html.tefsen-v2 .tefsen-text-social .social-profile-avatar .avatar { width:100%; height:100%; font-size:1.5rem; }
+html.tefsen-v2 .tefsen-text-social .social-profile-top > div { max-width:100%; }
+html.tefsen-v2 .tefsen-text-social .social-profile-top h2 { font-size:1.52rem; font-weight:740; }
+html.tefsen-v2 .tefsen-text-social .social-profile-top .social-handle { color:var(--social-muted); font-size:.95rem; }
+html.tefsen-v2 .tefsen-text-social .social-profile-top .social-joined { margin-top:8px; font-size:.8rem; }
+html.tefsen-v2 .tefsen-text-social .social-profile-details { padding:12px 22px 16px; }
+html.tefsen-v2 .tefsen-text-social .social-profile-stats { margin:12px 22px 0; padding-block:10px; border-top:1px solid var(--social-border); }
+html.tefsen-v2 .tefsen-text-social .social-profile-details + .social-profile-stats { margin-top:0; }
+html.tefsen-v2 .tefsen-text-social .social-profile-stats dd { order:-1; font-size:1.16rem; }
+html.tefsen-v2 .tefsen-text-social .social-profile-stats dt { font-size:.83rem; }
+html.tefsen-v2 .tefsen-text-social .social-profile-actions { margin-top:14px; }
+html.tefsen-v2 .tefsen-text-social .social-plan { margin:0; padding:22px; }
+.social-plan .plan-cover { margin:-22px -22px 18px; height:104px; }
+html.tefsen-v2 .tefsen-text-social .social-plan h2 { margin:4px 0; font-weight:750; font-size:1.6rem; }
+html.tefsen-v2 .tefsen-text-social .social-plan-metrics { margin:14px 0; }
+.plan-benefits { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:12px; }
+.plan-benefits section { padding:16px; background:var(--tefsen-raised); border-radius:16px; }
+.plan-benefits h3 { font-size:1.05rem; color:var(--tefsen-accent); margin:0 0 6px; }
+.plan-benefits p { margin:0; }
+.plan-controls { display:flex; flex-wrap:wrap; gap:10px; }
+
+@media (max-width:600px) {
+  html.tefsen-v2 .tefsen-text-social .content-wrap:not(:has(.home-layout)) { padding-inline:12px !important; }
+  html.tefsen-v2 .tefsen-text-social .social-section-heading { padding:12px 2px 16px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-identity { padding-inline:15px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-avatar { width:74px; height:74px; margin-top:-37px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-top { flex-basis:120px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-actions { margin-top:8px; gap:6px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-actions button { padding-inline:12px; font-size:.83rem; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-details { padding-inline:15px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-stats { margin-inline:10px; }
+  html.tefsen-v2 .tefsen-text-social .social-profile-stats dt { font-size:.75rem; }
+  html.tefsen-v2 .tefsen-text-social .settings25-card { padding:15px; }
+  .settings25-page .settings25-nav a { font-size:.86rem; padding:7px; flex-basis:28%; }
+  .settings25-page .account-identity button { width:100%; justify-content:center; }
+  .settings25-page .settings25-row:has(.settings25-toggle) { flex-wrap:nowrap; }
+  html.tefsen-v2 .tefsen-text-social .social-plan { padding:15px; }
+  .social-plan .plan-cover { margin:-15px -15px 15px; }
+  html.tefsen-v2 .tefsen-text-social .social-plan-metrics span { padding:12px; overflow-wrap:anywhere; }
+  .plan-controls > * { width:100%; }
+  html.tefsen-v2 .tefsen-text-social :is(.writing-tabs,.social-profile-tabs) a { font-size:.86rem; }
+}
+
+/* Keep the illustration in the selected palette. */
+:root[data-palette="graphite"] .signal-art { filter: grayscale(1); }
+:root[data-palette="lagoon"] .signal-art { filter: hue-rotate(153deg) saturate(.74); }
+:root[data-palette="midnight"] .signal-art { filter: hue-rotate(229deg) saturate(.8); }
+:root[data-palette="ember"] .signal-art { filter: saturate(.76) brightness(.9); }
+html.tefsen-v2 .tefsen-text-social .social-profile .social-profile-top .social-profile-avatar .avatar { height:100% !important; width:100% !important; }
+html.tefsen-v2 .tefsen-text-social .settings25-page .settings25-card .settings25-security-note { color:var(--tefsen-on-container); }
