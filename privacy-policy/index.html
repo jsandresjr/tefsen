@@ -44,7 +44,7 @@
       <p>This policy explains what information Tefsen collects, how it is used and shared, how long it is retained, and how users can request deletion.</p>
       <div class="date-row">
         <div class="date-chip"><strong>Effective:</strong> September 2, 2026</div>
-        <div class="date-chip"><strong>Last updated:</strong> October 12, 2026</div>
+        <div class="date-chip"><strong>Last updated:</strong> December 31, 2026</div>
       </div>
     </section>
 
@@ -136,12 +136,12 @@
 <li>Post and comment timestamps, update history and visibility status</li>
 <li>Support messages, feedback and account-deletion requests</li>
 </ul>
-<p>Posting is public, not private messaging. Other people may read, quote, copy or share public content outside Tefsen. Please do not include contact details, account credentials, student IDs or other sensitive information in public posts.</p>
+<p>Posts may be public or restricted to followers. A public post or reply shared on the open web may also be read without signing in. A restricted audience cannot prevent someone with access from taking a screenshot. Other people may read, quote, copy or share public content outside Tefsen. Please do not include contact details, account credentials, student IDs or other sensitive information in public posts.</p>
 <h3>3.5 Profile images and verification material</h3>
 <p>Public text posts in the current Android app do not include image attachments. Tefsen does not offer private image sharing, private chat, voice calls or video calls. You may still choose to upload a profile photo, which can be visible to other users. Optional student-verification workflows may request a document or image for authorized review; those documents are not intended to be displayed publicly.</p>
-<p>Where an image upload is supported, the app may access photos or the camera only after you select the relevant option and grant any required permission. Supported uploads may be stored with Firebase Storage. Older public Web posts may contain image attachments created before the text-first redesign; they remain subject to deletion and moderation controls.</p>
+<p>Android lets you choose an image with the system picker. Tefsen receives the selected image and can crop it before upload. Supported uploads may be stored with Firebase Storage. Older public Web posts may contain image attachments created before the text-first redesign; they remain subject to deletion and moderation controls.</p>
 <h3>3.6 Subscription and purchase information</h3>
-<p>Tefsen offers optional subscription features through Google Play.</p>
+<p>Tefsen Plus and Tefsen Pro are optional Google Play subscriptions. We associate purchase history with your account to verify access, restore purchases and prevent misuse.</p>
 <p>Tefsen may process:</p>
 <ul>
 <li>Subscription product</li>
@@ -155,13 +155,13 @@
 <h3>3.7 Notification information</h3>
 <p>If notifications are enabled, Tefsen processes:</p>
 <ul>
-<li>Firebase Cloud Messaging token</li>
+<li>Firebase installation ID or a Firebase Cloud Messaging registration token on older versions</li>
 <li>Notification preference</li>
 <li>Notification delivery information</li>
 <li>Notification type</li>
 <li>Related post or activity identifier</li>
 </ul>
-<p>Notification tokens are used only to deliver Tefsen notifications to the appropriate device. You can disable notifications through Tefsen settings or Android system settings.</p>
+<p>We use these registrations to route notifications. Firebase services may also generate installation identifiers independently of your notification preference. You can disable notifications through Tefsen settings or Android system settings.</p>
 <h3>3.8 Device, diagnostic and usage information</h3>
 <p>Tefsen and its service providers may automatically process:</p>
 <ul>
@@ -172,7 +172,7 @@
 <li>Internet Protocol address in service logs</li>
 <li>App-instance identifier</li>
 <li>Firebase installation identifier</li>
-<li>Advertising or device identifier when made available by Android or Google services</li>
+<li>Device and installation identifiers used by Firebase and Google services</li>
 <li>App screens viewed</li>
 <li>Feature usage and interactions</li>
 <li>Sign-in, upload and request events</li>
@@ -181,6 +181,14 @@
 <li>Performance and reliability information</li>
 </ul>
 <p>This information is used for analytics, security, fraud prevention, troubleshooting and service improvement. Tefsen does not use this information to provide third-party targeted advertising.</p>
+<p>The updated Android app does not request Android Advertising ID access or include Firebase Analytics. Firebase services still process installation and service information. Google ML Kit may send app and device details, language settings, model downloads, feature usage, timing, input and output sizes and error information for diagnostics and usage analytics.</p>
+<h3>Writing, translation and connected profiles</h3>
+<p>People search sends the name or username prefix you enter to Firebase to retrieve matching profiles. We use topic selections, follows, interactions and preferences to personalize suggestions. Safety reports include your account ID, the reported profile or content reference and your explanation for moderator review.</p>
+<p>The Android composer can save unfinished drafts on your device. We store scheduled posts and their intended publication times, saved post references, private notes and folder information on our servers. Sharing a folder can expose its contents to others with access. Bookmarks and private notes are separate from published posts. Your phone may also keep offline copies.</p>
+<p>Business details, websites and profile connections you choose to display can appear on your profile. We process links between owner accounts and business profiles, family connection requests and their status. Account switching keeps sign-in information on the device. If you use biometric protection, Android performs the check. Tefsen does not receive your fingerprint or face template.</p>
+<p>When you ask to translate supported public posts or replies, our server sends the source text and target language to <a href="https://cloud.google.com/translate">Google Cloud Translation</a>. Google Translate powers these automatic translations. Check the original before relying on a result. See the <a href="https://cloud.google.com/translate/attribution#disclaimer">Google translation disclaimer</a>.</p>
+<h3>Multiplayer games</h3>
+<p>We process player IDs, invitations, room codes, match settings, activity times, moves, reactions, submitted answers and scores to run games and prevent abuse. Listed rooms can show availability and match status. Password-protected rooms use a salted password verifier. Use a unique room password and share it only with invited players. Players can see match results and accepted answers after each round. Rejected guesses are not shown to other players.</p>
 <h3>3.9 Website information</h3>
 <p>When you visit tefsen.com or Tefsen Web, the website and its service providers may process:</p>
 <ul>
@@ -194,13 +202,15 @@
 </section>
 <section class="policy-section" id="4-android-permissions"><h2>4. Android permissions</h2>
 <p>Tefsen may request the following Android permissions:</p>
-<h3>Camera</h3>
-<p>Where supported, used only when you explicitly choose to capture a profile or verification image. The current public text-post composer does not require camera access.</p>
+<h3>Optional keyboard and microphone</h3>
+<p>The Tefsen keyboard is optional and works within the app. Voice typing uses the microphone with permission for on-device speech recognition where supported. You can decline permission and type instead. Android may download speech or translation models. Keyboard translation uses local models. Text you choose to post, schedule or send to support is then processed for that purpose.</p>
+<p>Optional word learning, recent emoji and clipboard history can keep words, text and copied images locally. Use keyboard settings and clipboard controls to disable learning or history and clear saved items. Clearing Android app storage removes local app data, including unsynced drafts. It does not delete your online account.</p>
+<h3>Photos</h3><p>The updated Android app uses the system picker for supported uploads. It does not request direct camera access.</p>
 <h3>Notifications</h3>
 <p>Used for supported replies, likes, follow activity, verification updates and other relevant account activity, depending on the platform and your notification preferences.</p>
 <h3>Internet access</h3>
 <p>Used to sign in, synchronize profiles and public text content, transfer supported profile or verification images, verify subscriptions and deliver notifications.</p>
-<p>Tefsen does not request access to your precise location, contacts, SMS messages, call history or microphone as part of its current core functionality.</p>
+<p>Tefsen does not request access to your precise location, contacts, SMS messages, or call history as part of its current core functionality.</p>
 </section>
 <section class="policy-section" id="5-how-we-use-information"><h2>5. How we use information</h2>
 <p>Tefsen uses collected information to:</p>
@@ -258,7 +268,7 @@
 <li>Cloud Functions for Firebase</li>
 <li>Firebase Cloud Messaging</li>
 <li>Firebase App Check</li>
-<li>Firebase Analytics</li>
+
 </ul>
 <p>Firebase processes information needed for authentication, database synchronization, media storage, backend operations, analytics, security and notifications.</p>
 <p>Google’s privacy policy is available at <a href="https://policies.google.com/privacy">https://policies.google.com/privacy</a>.</p>
@@ -315,7 +325,8 @@
 <li>Account and profile information is retained while the account remains active.</li>
 <li>Published content is retained until it is deleted, hidden or removed through account deletion or moderation.</li>
 <li>Profile and verification images, and any legacy uploaded media, are retained while needed for their stated purposes, active account use, applicable safety needs or legal obligations.</li>
-<li>Notification tokens are retained while notifications are enabled and the account or device remains active.</li>
+<li>Saved items and scheduled posts are stored until removed, processed or cleared with your account. Rare Replies rooms expire and are queued for cleanup. Chess records may remain in match history until removed. Local caches and other local-only information can remain until cleared on the device.</li>
+<li>Notification registrations are retained while notifications are enabled and the account or device remains active.</li>
 <li>Subscription records are retained while needed to provide subscription access, resolve payment issues and meet legal obligations.</li>
 <li>Support, moderation, fraud-prevention and security records may be retained longer when reasonably necessary to protect users, investigate abuse, resolve disputes or comply with law.</li>
 <li>Anonymous or aggregated information that can no longer identify a user may be retained for analytics and service improvement.</li>
@@ -324,11 +335,13 @@
 <section class="policy-section" id="11-account-and-data-deletion"><h2>11. Account and data deletion</h2>
 <p>Users can request permanent deletion in any of these ways:</p>
 <ul>
+<li>On Android, open your personal profile, then Settings → Account actions → Request account deletion. Switch out of a business profile first. If the option is unavailable, use the email route below.</li>
 <li>On Tefsen Web, open Settings → Security → Account deletion, review the deletion details, then choose Request account deletion</li>
 <li>Visit <a href="https://www.tefsen.com/delete-account/">https://www.tefsen.com/delete-account/</a> and use the deletion-request email link</li>
 <li>Email <a href="mailto:support@tefsen.com">support@tefsen.com</a> with the subject “Tefsen Account Deletion Request”</li>
 </ul>
 <p>Tefsen Web treats full account deletion as a verified request, not an immediate one-click browser action. Tefsen may ask for information reasonably necessary to verify that the request comes from the account owner. Do not send passwords, one-time codes, recovery codes or authentication tokens.</p>
+<p>Deletion covers linked business profiles, restricted posts, saved notes, notifications and associated game records. We aim to process verified requests within 30 days, subject to the retention exceptions above. Deleting your account does not cancel billing. <a href="https://play.google.com/store/account/subscriptions">Cancel renewals separately in Google Play</a>.</p>
 <p>Self-service removal of an individual public text post or profile photo is separate from full account deletion.</p>
 <p>When an account-deletion request is completed, Tefsen deletes or removes the associated account, authentication record, profile, username mapping, authored public posts, comments or answers, associated profile photos and legacy uploads, reactions, follows, notification tokens, verification requests and associated personal information from active systems.</p>
 <p>Information may be retained only when reasonably necessary for:</p>
